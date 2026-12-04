@@ -42,13 +42,14 @@ pycte.load("CationExchange")
 pycte.run()
 ```
 
-You've just ran the ex. 11 from the PhreeqC's manual.
+Which is the exercice 11 from the PhreeqC's manual. The load() command automatically sets some PYCTE keywords to define the system. You can check the full PYCTE settings in the user-manual's appendices. By default, this uses the PYCTE native transport solver (called nativeTransport) with PhreeqC using the Lie-Trotter scheme (also called SNIA).
 
-You can conveniently check for the breakthrough profile concentration:
+One may get the breakthrough profile concentration in the following DataFrame:
 
 ```python
 df = pycte.postProcess(["Ca+2", "Cl-"], "myRunFolder")  
 ```
-In which myRunFolder is the folder containing the pycte output (the 'stepEnd' folder, in this case).
+In which myRunFolder is the folder containing the pycte output (e.g., the 'stepEnd' folder).
+Note that any supplementary keyword written by the user after the 'load' command overwrites the ones automatically loaded.
 
-This is a small exemple on how PYCTE work. 5 supplementary exemples are described in the user-manual.
+This is just a small exemple on how PYCTE works. 5 supplementary exemples are described in the user-manual. I guess it may help to build your proper system in PYCTE.
