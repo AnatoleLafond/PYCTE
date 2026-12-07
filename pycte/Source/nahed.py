@@ -1,20 +1,6 @@
 """
 Coupling matrix of C. Nahed, J. de Lamare, Dynamic characterization of cross-physics coupling strengths, a methodology
 to coupling and reordering partitioned solvers for multiphysics applications, Computers and Structures 307 (2025)
-107615 : measurement only, no reordering and no partition (the Newton solver is unchanged).
-
-k physics (blocks of unknowns) solved by Newton. After each converged time step n the solver hands over its Jacobian
-J = [dR/du]^n evaluated at the converged solution, the increment du = u^n - u^(n-1) and the block of every unknown
-(CouplingMonitor.afterStep). The coupling strengths are the signed nodal ratios (J_ij du_j) / (J_ii du_i + eps), eps
-absolute in mol/s given by the setting nahedEpsilon (default 1e-9, value of the article ; it must stay well below the
-perturbations of the rows, which are often 1e-12 to 1e-8 mol/s for small cells or long steps), averaged over the rows of block i (eq. 7, 9, 13, 38, 39) ; |Phi_ij| (eq. 14) is the strength of the
-coupling of block i by block j : below 1 weak, above 1 strong.
-
-Independent of the transport : nativeTransport only gives the data (setting nahed=True), in every transport mode.
-J is the Jacobian of the equation of the time step, in mol/s, with the time scheme of the mode (theta of the implicit
-ADE, implicit Euler for the implicit Nernst-Planck, and the equivalent implicit Euler residual for the explicit
-schemes), the lagged terms frozen ; it is analytic when the solver assembles it, otherwise computed by fdJacobian.
-The matrix of every step is written in couplingMatrix.txt (current folder) and kept in CouplingMonitor.Phi / history.
 """
 import numpy as np
 
