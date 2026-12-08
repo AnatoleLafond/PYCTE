@@ -1,21 +1,10 @@
-/* pycte._phreeqcRow: one row of the selected output of an IPhreeqc instance, read in a single call from Python.
-
-   phreeqc.selectedOutputRow calls the IPhreeqc function GetSelectedOutputValue once per column (about 170 calls per
-   node with ctypes, ~1 us each). read() makes the same calls, in the same order, into the same VAR structures, from
-   C: the values are the same, read faster. after() makes, in one call, every call that follows the run of a node
-   (warnings, row and column counts, last row). */
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
 #include <stdint.h>
 #include <string.h>
 
-/* IPQ_RESULT GetSelectedOutputValue(int id, int row, int col, VAR* pVAR) of IPhreeqc */
 typedef int (*GetValue)(int id, int row, int col, void *var);
 
-/* read(function, id, row, ncols, vars, stride) -> code
-   function: address of GetSelectedOutputValue; vars: address of ncols VAR structures, `stride` bytes apart.
-   Calls function(id, row, col, vars + col * stride) for col = 0 .. ncols - 1 and returns 0, or stops at the first
-   call that returns a non-zero code and returns that code (the next columns are not read), as the Python loop did. */
 static PyObject *readRow(PyObject *self, PyObject *args)
 {
     unsigned long long function, vars;
@@ -33,7 +22,7 @@ static PyObject *readRow(PyObject *self, PyObject *args)
     }
     get = (GetValue)(uintptr_t)function;
     base = (char *)(uintptr_t)vars;
-    /* the GIL is released, as ctypes releases it around each call of a foreign function */
+
     Py_BEGIN_ALLOW_THREADS
     for (col = 0; col < ncols; ++col) {
         code = get(id, row, col, base + (Py_ssize_t)col * stride);
@@ -44,23 +33,9 @@ static PyObject *readRow(PyObject *self, PyObject *args)
     return PyLong_FromLong(code);
 }
 
-/* const char* GetWarningString(int id), int GetSelectedOutputRowCount(int id) / GetSelectedOutputColumnCount(int id) */
 typedef const char *(*GetWarning)(int id);
 typedef int (*GetCount)(int id);
 
-/* after(warning, rows, cols, function, id, expected, vars, stride, typeOffset, valueOffset, dest[, columns, count])
-       -> (warning text or None, nrows, ncols, status)
-   What phreeqc.speciationPhreeqC asks the instance after the run of a node, in the same order, in one call:
-   GetWarningString(id) (warning: its address, 0 without it: None), GetSelectedOutputRowCount(id), then, when there is a
-   row, GetSelectedOutputColumnCount(id) (ncols 0 otherwise). Then, when nrows > 0 and ncols == expected (>= 0) and
-   vars and dest are given, the last row is read as read() reads it (GetSelectedOutputValue column by column into the
-   VAR structures at vars, `stride` bytes apart, stopping at a non-zero code) and, when every VAR holds a double (type
-   TT_DOUBLE = 3, an int at typeOffset), the doubles (at valueOffset) are copied as they are into dest (ncols
-   doubles): status 0. Otherwise status 1 (row not read), 2 (a value that is not a double) or 3 (a non-zero code):
-   the caller then reads the row as before. The warning text is None when the string is empty.
-   columns (address of `count` ints, 0: every column): only these columns of the last row are read, in this order,
-   column columns[i] into the i-th VAR, its double into dest[i] (count doubles); status 1 when one of them is not a
-   column of the row (0 <= columns[i] < ncols). */
 static PyObject *afterRun(PyObject *self, PyObject *args)
 {
     unsigned long long warningFn, rowsFn, colsFn, valueFn, vars, dest, columns = 0;
@@ -110,7 +85,7 @@ static PyObject *afterRun(PyObject *self, PyObject *args)
                     break;
                 }
         if (inside) {
-            /* the GIL is released, as ctypes releases it around each call of a foreign function */
+
             Py_BEGIN_ALLOW_THREADS
             for (i = 0; i < n; ++i) {
                 col = picked ? picked[i] : (int)i;
@@ -139,16 +114,6 @@ static PyObject *afterRun(PyObject *self, PyObject *args)
     return Py_BuildValue("(Niii)", text, nrows, ncols, status);
 }
 
-/* primary(values, positions, coeffs, out) -> touched (bytes, one per primary species: 1 when it has a nonzero
-   coefficient)
-   The sums of phreeqc.primaryColumns: for each primary species k and each node i, from out[k, i] (0.0, np.zeros), the
-   products coeffs[j, k] * values[i, positions[j]] of the species j with a nonzero coefficient (c != 0.0: NaN counts, as
-   for np.nonzero) are added one by one, j ascending: the operations of the Python loop out[k] += coeffs[j, k] * conc.
-   Each product is rounded before it is added (stored in a volatile: never contracted into a fused multiply-add,
-   whatever the compiler and its options), so the sums are the same doubles.
-   values: 2-D float64 (nodes x columns, any strides); positions: 1-D int64 (column of each species); coeffs: 2-D
-   float64 (species x primary species, any strides); out: 2-D float64, C-contiguous, writable (primary species x
-   nodes). */
 static int buffer(PyObject *obj, Py_buffer *view, int ndim, int writable, const char *what)
 {
     int flags = PyBUF_STRIDES | PyBUF_FORMAT | (writable ? PyBUF_WRITABLE : 0);
@@ -262,7 +227,6 @@ static struct PyModuleDef module = {
     -1, methods
 };
 
-/* VERSION 2: after() takes the columns to read (VERSION missing: an older build, without them) */
 PyMODINIT_FUNC PyInit__phreeqcRow(void)
 {
     PyObject *m = PyModule_Create(&module);

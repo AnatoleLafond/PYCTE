@@ -1,5 +1,4 @@
-"""Parallel chemical equilibrium of a DataFrame of nodes (species or element-total columns, others copied)."""
-
+"""Parallel chemical equilibrium of a DataFrame of nodes (species or element-total columns)."""
 from __future__ import annotations
 
 import os
@@ -24,7 +23,6 @@ from . import frames
 
 @dataclass
 class Config:
-    """Chemical system and role of each DataFrame column (a field is a constant or a column name)."""
     database: object = "phreeqc.dat"
 
     elements: tuple = ()
@@ -33,7 +31,7 @@ class Config:
     sorbed_species: tuple = ()
     cec: object = 0.0
     exchanger: str = "X"
-    temperature: object = 298.15                # K, or the name of a column (K)
+    temperature: object = 298.15
     ph: object = None
     ph_reagent: str | None = None
     diagnostics: dict = field(default_factory=dict)
@@ -47,7 +45,6 @@ class Config:
     water: bool = False
 
     def uses_exchanger(self) -> bool:
-        """Whether the chemical system includes the exchanger."""
         if not self.exchanger:
             return False
         if isinstance(self.cec, str):
@@ -55,8 +52,6 @@ class Config:
         return (not self.comp) or float(self.cec) > 0.0
 
     def database_source(self):
-        """Either a Database instance, or an absolute path to load (found once per name and working folder: the
-        resolution, file system calls, took ~1 ms at every speciation call)."""
         if isinstance(self.database, Database):
             return self.database
         key = (type(self.database), str(self.database), os.getcwd())
@@ -75,14 +70,12 @@ _SOURCES: dict = {}
 
 
 def _value(field_, row, columns):
-    """Resolve a 'constant or column' field for one node."""
     if isinstance(field_, str) and field_ in columns:
         return row[field_]
     return field_
 
 
 def _load_database(path: str) -> Database:
-    """PHREEQC text database, or JSON database written by Database.to_json."""
     if str(path).lower().endswith(".json"):
         return Database.from_json(path)
     return Database.from_phreeqc(path)
@@ -92,17 +85,15 @@ _CACHE: dict = {}
 
 
 def _system(cfg: Config, source, temperature: float):
-    """Chemical system, cached per process and per temperature (0.01 K)."""
     tag = ("db_object", id(source)) if isinstance(source, Database) else source
-    # everything the system and the solver are built from: exchanger as actually used (it depends on cec and on the
-    # matrix encoding, not only on its name) and tolerance included
+
+
     key = (tag, cfg.elements, cfg.minerals, tuple(sorted(cfg.gases)),
            cfg.exchanger if cfg.uses_exchanger() else None, round(float(temperature), 2), cfg.redox, cfg.pe, cfg.tol)
     if key not in _CACHE:
         if isinstance(source, Database):
             db = source
         else:
-            # database read once per process (setdefault(..., _load_database(source)) read it at every new key)
             if ("db", source) not in _CACHE:
                 _CACHE[("db", source)] = _load_database(source)
             db = _CACHE[("db", source)]
@@ -118,7 +109,6 @@ def _system(cfg: Config, source, temperature: float):
 
 
 def _species_columns(cfg: Config, system, columns):
-    """DataFrame columns that name a species of the chemical system."""
     if cfg.species:
         missing = [c for c in cfg.species if c not in system.species]
         if missing:
@@ -131,9 +121,6 @@ _speciesCache: dict = {}
 
 
 def _speciesOf(cfg: Config, system, columns):
-    """_species_columns(cfg, system, columns), kept per chemical system (systems live in _CACHE for the whole process,
-    the object is kept with the result) and per columns: the same list, without scanning system.species at every
-    call."""
     key = (id(system), tuple(columns), cfg.species)
     found = _speciesCache.get(key)
     if found is None or found[0] is not system:
@@ -145,8 +132,6 @@ _rowsCache: dict = {}
 
 
 def _speciesRows(system, species):
-    """(system.nu[[system.species.index(n) for n in species]], {n: system.species.index(n)}), kept per system and
-    species: the same array (values and layout, only read) and the same positions, built once."""
     key = (id(system), tuple(species))
     found = _rowsCache.get(key)
     if found is None or found[0] is not system:
@@ -156,13 +141,11 @@ def _speciesRows(system, species):
 
 
 def _totals_from_species(system, names, values):
-    """Species -> component totals: T_j = sum_i n_i nu_ij."""
     rows = [system.species.index(n) for n in names]
     return np.asarray(values, dtype=float) @ system.nu[rows]
 
 
 def _check_columns(cfg: Config, system, columns):
-    """Fail early, with the list of what is missing and what is available."""
     missing, role = [], {}
 
     def want(name, what):
@@ -211,11 +194,9 @@ def _check_columns(cfg: Config, system, columns):
 
 
 def _equilibrate_chunk(cfg: Config, source, chunk: pd.DataFrame, u_start=None, want_totals=True):
-    """Equilibrates the nodes of one chunk (warm start from u_start or the previous node). want_totals: build the frame
-    of the component totals (only written to the speciation output), otherwise None in its place."""
     columns = chunk.columns.tolist()
-    # unique float64 columns: the values read from one array (the columns of chunk, no Series built per column and per
-    # call), the same values as chunk[name]
+
+
     fast = chunk.columns.is_unique and frames.allFloat64(chunk)
     base = chunk.to_numpy() if fast else None
     statuses, iterations, totals_rows = [], [], []
@@ -252,8 +233,6 @@ def _equilibrate_chunk(cfg: Config, source, chunk: pd.DataFrame, u_start=None, w
     position_of: dict = {}
 
     def cell(name, position):
-        # fast: the column as Python floats (each value is float(chunk[name].to_numpy()[position]), the float every
-        # caller takes of it)
         if name not in arrays:
             arrays[name] = base[:, chunk.columns.get_loc(name)].tolist() if fast else chunk[name].to_numpy()
         return arrays[name][position]
@@ -269,7 +248,7 @@ def _equilibrate_chunk(cfg: Config, source, chunk: pd.DataFrame, u_start=None, w
                  and "H" not in cfg.elements)
     nodes = []
     mineral_cells = None
-    # chemical system of each temperature of the chunk: _system (its cache key built at every call) once per value
+
     systems: dict = {}
 
     for position, idx in enumerate(chunk.index):
@@ -294,13 +273,11 @@ def _equilibrate_chunk(cfg: Config, source, chunk: pd.DataFrame, u_start=None, w
             jX = (system.index[system.db.master[cfg.exchanger].species]
                   if system.exchanger else None)
             positions = frames.indexer(chunk.columns, species) if fast and len(set(species)) == len(species) else None
-            # the same C-ordered copy whatever the route (ascontiguousarray)
+
             species_values = np.ascontiguousarray(
                 base[:, positions] if positions is not None else chunk[species].to_numpy(dtype=float))
 
         if mineral_cells is None:
-            # the column of each mineral that cell() reads (arrays[m], made by its first call: the same error for a
-            # missing column, at the same node), found once instead of one cell() call per mineral and per node
             for m in cfg.minerals:
                 cell(m, position)
             mineral_cells = [(m, arrays[m]) for m in cfg.minerals]
@@ -324,7 +301,7 @@ def _equilibrate_chunk(cfg: Config, source, chunk: pd.DataFrame, u_start=None, w
             if id(system) not in nu_rows:
                 nu_rows[id(system)], position_of[id(system)] = _speciesRows(system, species)
             vector = species_values[position].copy() @ nu_rows[id(system)]
-            # the values as Python floats at once (tolist: float(vector[j]) of each)
+
             listed = vector.tolist()
             totals = {name: max(listed[j], 1e-20)
                       for j, name in enumerate(system.components)
@@ -344,10 +321,10 @@ def _equilibrate_chunk(cfg: Config, source, chunk: pd.DataFrame, u_start=None, w
                                                 @ free_rows[id(system)]),
                              water_mass0=free / H2O_PER_KG)
         if want_totals:
-            totals_rows.append(dict(totals))    # read only for the frame of the totals (speciation output)
+            totals_rows.append(dict(totals))
         start = None
         if u_start is not None and finite_rows is None:
-            finite_rows = np.isfinite(u_start).all(axis=1).tolist()     # np.all(np.isfinite(row)) of each row
+            finite_rows = np.isfinite(u_start).all(axis=1).tolist()
         if (u_start is not None and u_start.shape[1] == system.nc + 1 + len(system.species)
                 and finite_rows[position]):
             start = (u_start[position, :system.nc], u_start[position, system.nc + 1:],
@@ -364,10 +341,8 @@ def _equilibrate_chunk(cfg: Config, source, chunk: pd.DataFrame, u_start=None, w
     species_rows: dict = {}
     mineral_targets = None
     aqueous: dict = {}
-    # values written column by column once the nodes are done instead of value by value in the loop: the species
-    # amounts r.c[rows] * r.water_mass of each node (not cfg.comp) and the mineral amounts r.n_min[m], the same values
-    # in the same columns. The writes of a node go species, H2O, minerals, diagnostics (a later write of the same column
-    # wins): a set is deferred only when no later write of the node shares one of its columns
+
+
     later = {c for c in cfg.diagnostics.values() if c in columns}
     defer_minerals = not (set(cfg.minerals) & later)
     defer_species = (not cfg.comp and species is not None
@@ -408,7 +383,7 @@ def _equilibrate_chunk(cfg: Config, source, chunk: pd.DataFrame, u_start=None, w
 
         if cfg.comp:
             scale = r.water_mass if cfg.water else 1.0
-            # r.total(e), its terms taken once per node (_aqueousTotals: the same products, the same sum)
+
             total = _aqueousTotals(r, aqueous) if cfg.totals_output != "system" or h_balance else None
             for e in cfg.elements:
                 slot(e)[position] = (totals[e] if cfg.totals_output == "system"
@@ -424,7 +399,6 @@ def _equilibrate_chunk(cfg: Config, source, chunk: pd.DataFrame, u_start=None, w
                     if s in columns:
                         slot(s)[position] = sorbed.get(s, 0.0)
         else:
-            # species amounts of the node: one product per row of the system (same values as species by species)
             if species_targets is None:
                 species_targets = [slot(name) for name in species]
             rows = species_rows.get(id(system))
@@ -451,8 +425,7 @@ def _equilibrate_chunk(cfg: Config, source, chunk: pd.DataFrame, u_start=None, w
             if column in columns:
                 slot(column)[position] = _diagnostic(r, quantity)
 
-    # deferred values: each column receives its values at the nodes done, in the order of the columns (a name given
-    # twice: its last column wins, as in the loop)
+
     if species_amounts or (mineral_amounts and mineral_targets):
         done = np.array(done_positions, dtype=np.intp)
         if species_amounts:
@@ -460,7 +433,6 @@ def _equilibrate_chunk(cfg: Config, source, chunk: pd.DataFrame, u_start=None, w
             for k, target in enumerate(species_targets):
                 target[done] = amounts[:, k]
         if mineral_amounts and mineral_targets:
-            # the amounts as float64 (each value converted as an assignment into the float64 column converts it)
             amounts = np.array(mineral_amounts, dtype=np.float64)
             for k, (m, target) in enumerate(mineral_targets):
                 target[done] = amounts[:, k]
@@ -468,7 +440,6 @@ def _equilibrate_chunk(cfg: Config, source, chunk: pd.DataFrame, u_start=None, w
     if chunk.columns.is_unique and frames.allFloat64(chunk):
         full = chunk.to_numpy(dtype=float, copy=True)
         if written:
-            # the columns written, at their positions (unique columns: the get_loc of each name), copied at once
             full[:, frames.indexer(chunk.columns, list(written))] = np.array(list(written.values())).T
         out = pd.DataFrame(full, index=chunk.index, columns=chunk.columns)
     else:
@@ -487,9 +458,6 @@ def _equilibrate_chunk(cfg: Config, source, chunk: pd.DataFrame, u_start=None, w
 
 
 def _aqueousTotals(r, cache):
-    """r.total of a node as a function of the component: the dissolved total float(np.sum(nu[is_aq, j] * c[is_aq])) of
-    Result.total, with the column nu[is_aq, j] found once per system (cache: {id(system): {component: column}}) and
-    c[is_aq] once per node: the same products, summed by the same reduction (np.sum of an array is np.add.reduce)."""
     s = r.system
     mask = s.is_aq
     columns = cache.setdefault(id(s), {})
@@ -505,8 +473,6 @@ def _aqueousTotals(r, cache):
 
 
 def _totalsFrame(rows, index):
-    """pd.DataFrame(rows, index=index) for a list of dicts; built from one float array when every row has the same keys
-    in the same order and float values only (the DataFrame of a list of dicts converts each column from objects)."""
     if rows:
         keys = list(rows[0])
         if all(list(row) == keys for row in rows) and all(type(v) is float for row in rows for v in row.values()):
@@ -516,8 +482,6 @@ def _totalsFrame(rows, index):
 
 
 def _solve_block(cfg: Config, nodes):
-    """Results of Speciation.solve_many for the nodes with a warm start (same system, no gas nor imposed pH); None for
-    the other nodes, solved one by one."""
     found = [None] * len(nodes)
     rows = [k for k, node in enumerate(nodes) if node['start'] is not None]
     if (not rows or cfg.gases
@@ -538,7 +502,6 @@ def _solve_block(cfg: Config, nodes):
 
 
 def _cold_pe(cfg: Config, system, value, position):
-    """Initial pe guesses of a node without previous solution."""
     if "e-" not in system.index:
         return [None]
     guesses = []
@@ -556,7 +519,6 @@ def _cold_pe(cfg: Config, system, value, position):
 
 
 def _diagnostic(r, quantity: str) -> float:
-    """Scalar quantity to report in an output column."""
     if quantity == "pH":
         return r.pH
     if quantity == "pe":
@@ -579,14 +541,13 @@ def _diagnostic(r, quantity: str) -> float:
 
 
 def _task(args):
-    """Worker entry point (must live at module level to be picklable)."""
     return _equilibrate_chunk(*args)
 
 
 def equilibrate_dataframe(df: pd.DataFrame, cfg: Config, n_procs: int = 1,
                           logfile: str | None = None, u_start=None, want_totals=True):
-    """Equilibrates every row of df -> (DataFrame, info); a failed node keeps its row. want_totals: info
-    ['component_totals'] built (only the speciation output writes it), otherwise None."""
+
+
     start = time.perf_counter()
     n_procs = max(1, int(n_procs))
     source = cfg.database_source()
@@ -606,8 +567,6 @@ def equilibrate_dataframe(df: pd.DataFrame, cfg: Config, n_procs: int = 1,
 
     outs, totals, statuses, iterations, solves, numerics, inits, us, masses = zip(*chunks)
     if len(outs) == 1 and outs[0].columns is df.columns:
-        # the frame of the chunk, built on its own array with the columns of df in their order: df.columns would take
-        # a copy of it (same values, same layout)
         result = outs[0]
     else:
         result = (outs[0] if len(outs) == 1 else pd.concat(outs))[df.columns]
@@ -642,8 +601,6 @@ def equilibrate_dataframe(df: pd.DataFrame, cfg: Config, n_procs: int = 1,
 
 
 def _stack_u(blocks):
-    """Solutions of the chunks -> one array (NaN rows for failed nodes): the array of a single chunk itself (its own,
-    C-ordered as the copy np.vstack would make)."""
     width = max((b.shape[1] for b in blocks), default=0)
     if len(blocks) == 1 and blocks[0].flags.c_contiguous:
         return blocks[0]

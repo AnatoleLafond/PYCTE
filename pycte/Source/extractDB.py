@@ -1,3 +1,4 @@
+"""Extraction of the species, phases and exchangers of the speciation databases."""
 import re
 import pandas as pd
 import time
@@ -11,12 +12,10 @@ try:
     from . import warningManager
 except ImportError:
     import warningManager
-
 _encodings = {}
 
 
 def databaseEncoding(filepath):
-    """Encoding of a database file (charset_normalizer: UTF-8, latin-1 / cp1252 ...), detected once per file version."""
     path = os.path.abspath(str(filepath))
     key = (path, os.path.getmtime(path))
     if key not in _encodings:
@@ -26,9 +25,6 @@ def databaseEncoding(filepath):
 
 
 def asciiPath(filepath):
-    """Path a solver library can open: on Windows, the C libraries (PhreeqcRM, xGEMS) read file names in the ANSI code
-    page, so a path with an accent (Données, Thèse) is not found. Its 8.3 short form is ASCII; where short names are
-    disabled, a copy in an ASCII temporary folder; ValueError if neither exists."""
     import sys
     path = os.path.abspath(str(filepath))
     if path.isascii() or sys.platform != 'win32':
@@ -65,19 +61,11 @@ def writeTime(tps, arr=2):
         return f"{tps:.{arr}f} sec"
 
 _primaryPatterns = {}
-_lastPattern = []          # [tuple of primary species, its pattern]: the same tuple for every column of a database
+_lastPattern = []
 
 
 class _PrimaryMatcher:
-    """matcher(formula, index): the master species read at `index` of the formula, or None. The same as
-    re.compile('(?:' + '|'.join(re.escape(ps) for ps in sorted(primarySpecies, key=len, reverse=True)) + ')(?![a-z])')
-    .match(formula, index).group(0): the first species, longest first, written there and not followed by a lower-case
-    letter ('S' does not match the start of 'Sr', 'Si' or 'Sn': a master species ends at an element boundary), found
-    among the species starting with that character, in the same order. Without the regular expression, whose
-    compilation took ~30 ms for the hundreds of phases of a database."""
-
     def __init__(self, primarySpecies):
-        # no species: the expression '(?:)(?![a-z])' matches the empty string, as the species '' would
         self.ordered = sorted(primarySpecies, key=len, reverse=True) or ['']
         self.byFirst = {}
 
@@ -102,13 +90,11 @@ def _primaryPattern(primarySpecies):
     if pattern is None:
         pattern = _primaryPatterns[key] = _PrimaryMatcher(primarySpecies)
     if isinstance(primarySpecies, tuple):
-        # a tuple cannot change: the next call with the same object skips building and hashing the key
         _lastPattern[:] = [primarySpecies, pattern]
     return pattern
 
 
 def decomposingIntoPrimSpecies(formula, primarySpecies,redoxPrim,redox_dict, unparsed=None):
-    """Composition of `formula` on primary species; unmatched parts are appended to `unparsed`."""
     def multiply_dict(d, factor):
         return {k: v * factor for k, v in d.items()}
     def merge_dicts(a, b):
@@ -118,7 +104,6 @@ def decomposingIntoPrimSpecies(formula, primarySpecies,redoxPrim,redox_dict, unp
 
     charge_match = re.search(r'([+-]\d*)$', formula)
     if charge_match and formula in primarySpecies:
-        # master species whose name ends like a charge (phase 'Illite_Imt-2' of ThermoChimie): itself
         return {formula: 1}, None
     if charge_match:
         charge = charge_match.group(1)
@@ -138,26 +123,26 @@ def decomposingIntoPrimSpecies(formula, primarySpecies,redoxPrim,redox_dict, unp
         name = pattern(formula, index)
         if name is not None:
             j = index + len(name)
-            coef_match = re.match(r'\d+', formula[j:]) 
+            coef_match = re.match(r'\d+', formula[j:])
             if coef_match:
                 count = int(coef_match.group())
-                j += len(coef_match.group()) 
+                j += len(coef_match.group())
             else:
-                count = 1 
-            tokens.append(('master', name, count)) 
-            index = j 
+                count = 1
+            tokens.append(('master', name, count))
+            index = j
             continue
 
         if formula[index] == '(':
             tokens.append(('(',))
             index += 1
             continue
-        elif formula[index] == ')': 
+        elif formula[index] == ')':
             j = index + 1
             while j < len(formula) and formula[j].isdigit():
                 j += 1
-            multiplicateur = int(formula[index+1:j]) if j > index+1 else 1 
-        
+            multiplicateur = int(formula[index+1:j]) if j > index+1 else 1
+
             tokens.append((')', multiplicateur))
             index = j
             continue
@@ -171,16 +156,15 @@ def decomposingIntoPrimSpecies(formula, primarySpecies,redoxPrim,redox_dict, unp
                 fragments[-1] += formula[pos]
             else:
                 fragments.append(formula[pos])
-        # lower case only parts ('(g)', 'aq', the 'e' of 'e-') and signs are not elements
+
         unparsed.extend(f for f in fragments if any(ch.isupper() for ch in f))
     stack = []
     current = {}
 
     gotcha = False
-    # redox state of the species: the state whose species list holds it, charge written 'Cu+' or 'Cu+1'
+
     species = _canonical_charge(formula + charge if charge else formula)
     for token in tokens:
-
         gotcha = False
         if token[0] == 'master':
             if redox_dict and token[1] in redox_dict:
@@ -190,7 +174,7 @@ def decomposingIntoPrimSpecies(formula, primarySpecies,redoxPrim,redox_dict, unp
                             if species == _canonical_charge(sec):
                                 name, count = key, token[2]
                                 gotcha = True
-                        
+
 
             if not gotcha : name, count = token[1], token[2]
             current[name] = current.get(name, 0) + count
@@ -208,7 +192,6 @@ def decomposingIntoPrimSpecies(formula, primarySpecies,redoxPrim,redox_dict, unp
 
 
 def _strip_comment(line):
-    """Line without its # comment and spaces."""
     return line.split("#", 1)[0].strip()
 
 
@@ -216,9 +199,6 @@ _strippedLines = {}
 
 
 def _dbLines(filepath, encoding):
-    """Lines of a database file without their # comment and spaces, empty lines left out: what every reader below
-    iterates on. Read once per file version (path, modification time, size) and encoding, instead of once per reader
-    (and once per coupled phase in phreeqcDBextraction)."""
     path = os.path.abspath(str(filepath))
     try:
         key = (path, os.path.getmtime(path), os.path.getsize(path), encoding)
@@ -236,7 +216,6 @@ def _dbLines(filepath, encoding):
 
 
 def extract_master_redox_map(filepath, redox_dict):
-    """SOLUTION_MASTER_SPECIES -> {redox state: master species}, e.g. {'S(+6)': 'SO4-2'}."""
     redox_map = {}
     in_block = False
 
@@ -275,7 +254,6 @@ _canonicalCharges = {}
 
 
 def _canonical_charge(species):
-    """Species name with its charge written sign + number : 'Cu+' and 'Cu+1' -> 'Cu+1', 'CO3--' -> 'CO3-2'."""
     canonical = _canonicalCharges.get(species)
     if canonical is None:
         m = re.match(r'^(.+?)([+-]\d+|[+-]+)$', species)
@@ -290,14 +268,10 @@ def _canonical_charge(species):
 
 
 def _reaction_species(text):
-    """Species of a reaction side (or of a whole reaction, '=' included), charges in canonical form. Whole names are
-    compared : 'Cu+' (master of Cu(+1)) is not found in 'Cu+2 + H2O', nor 'UO2+' in 'UO2+2 + H2O'."""
     return {_canonical_charge(sp) for _, sp in _parse_reaction_side(text.replace('=', ' '))}
 
 
 def extract_secondary_species(filepath, redox_dict, redox_map):
-
-    
     secondary = {}
 
     species_block_keywords = ("SOLUTION_SPECIES", "SURFACE_SPECIES", "EXCHANGE_SPECIES")
@@ -320,7 +294,7 @@ def extract_secondary_species(filepath, redox_dict, redox_map):
     states = []
     for state, master in redox_map.items():
         base = state[:state.index("(")] if "(" in state else state
-        # master species of the other redox states of the same element (Cu+2 + e- = Cu+ : Cu+ is Cu(+1))
+
         others = {_canonical_charge(m) for s, m in redox_map.items() if s != state and s.split("(")[0] == base}
         states.append((state, master, base, _canonical_charge(master), others))
 
@@ -406,9 +380,8 @@ def group_redox_states(species_list):
     return {k: [s for s in v if re.search(r'\d', s)] for k, v in redox.items() if any(re.search(r'\d', s) for s in v)}
 
 def _is_block_keyword_line(upper_line, keywords):
-
     first_token = upper_line.split()[0] if upper_line.split() else ""
-    return first_token in keywords  
+    return first_token in keywords
 
 
 def _strip_coeff(term):
@@ -429,9 +402,6 @@ _masterSpecies = {}
 
 
 def extract_master_species(filepath, encoding=None):
-    """Master species, phases ... of a database ({block: [names]}). Read once per file version (path, modification
-    time, size) and encoding, as _dbLines: the run reads it twice (database extraction, MultiCompoundTransport); each
-    call gets its own lists."""
     encoding = encoding or databaseEncoding(filepath)
     path = os.path.abspath(str(filepath))
     try:
@@ -466,7 +436,6 @@ def _extractMasterSpecies(filepath, encoding):
     }
 
     def _is_surface_species(sp, surface_master_prefixes):
-        """Whether `sp` contains a site name of SURFACE_MASTER_SPECIES."""
         return any(prefix in sp for prefix in surface_master_prefixes)
 
 
@@ -561,7 +530,6 @@ _PHASE_PARAMS = {
 
 
 def _parse_reaction_side(side):
-    """Reaction side -> [(coefficient, species)], e.g. '2 H+ + CO3-2' -> [(2.0, 'H+'), (1.0, 'CO3-2')]."""
     terms = []
     sign, coef = 1.0, None
     for tok in side.split():
@@ -587,7 +555,6 @@ def _parse_reaction_side(side):
 
 
 def extract_solution_species(filepath):
-    """Names of the species defined in SOLUTION_SPECIES (first species of the right-hand side of each reaction)."""
     encoding = databaseEncoding(filepath)
     names = set()
     in_block = False
@@ -607,7 +574,6 @@ def extract_solution_species(filepath):
 
 
 def extract_phase_reactions(filepath):
-
     encoding = databaseEncoding(filepath)
 
     reactions = {}
@@ -641,7 +607,6 @@ def extract_phase_reactions(filepath):
 
 
 def decomposingPhaseIntoPrimSpecies(reaction, primarySpecies, redoxPrim, redox_dict, inverse_redox, unparsed=None):
-
     lhs, rhs = reaction
     total = {}
     for sign, terms in ((1, rhs), (-1, lhs[1:])):
@@ -660,7 +625,6 @@ def decomposingPhaseIntoPrimSpecies(reaction, primarySpecies, redoxPrim, redox_d
 
 
 def _protonate_exchange_master(master):
-
     m = re.fullmatch(r'(.+?)(-+|-\d+)', master)
     if not m:
         return master
@@ -670,9 +634,8 @@ def _protonate_exchange_master(master):
 
 
 def phreeqcDBextraction(centralDict, commMtrx):
-
     phasesAsPrimary = centralDict.get('phasesAsPrimary', True)
-    
+
     totPrimSpecies = extract_master_species(centralDict['chemPath'])
 
     totPrimSpecies['SURFACE_SPECIES'] = [
@@ -681,9 +644,9 @@ def phreeqcDBextraction(centralDict, commMtrx):
 ]
 
     totPrimSpecies['EXCHANGE_MASTER_ELEMENT'] = [_protonate_exchange_master(s) for s in totPrimSpecies['EXCHANGE_MASTER_ELEMENT']]
-    
+
     phaseNames = list(totPrimSpecies['PHASES'])
-    # a column named both as an aqueous species and as a phase (Cd(OH)2, CdSO4, Pb(OH)2 in phreeqc.dat) is the phase
+
     named = [c for c in commMtrx.columns if c in phaseNames]
     solutionSpecies = extract_solution_species(centralDict['chemPath']) if named else set()
     ambiguous = [c for c in named if c in solutionSpecies]
@@ -694,14 +657,12 @@ def phreeqcDBextraction(centralDict, commMtrx):
                             "the database")
     if not phasesAsPrimary:
         totPrimSpecies['PHASES'] = []
-    
-    
+
+
     redox_dict = group_redox_states((totPrimSpecies['SOLUTION_MASTER_SPECIES']))
     redox_map = extract_master_redox_map(centralDict['chemPath'], redox_dict)
 
-    
-    # H and O are counted as totals (H, O, H2O), not per redox state, whatever the database calls the states
-    # (H(1) in phreeqc.dat, H(+1) in ThermoChimie): otherwise H+ would decompose into H(1), missing from -total_h
+
     for state in [s for s in redox_map if s.split('(')[0] in ('H', 'O')]:
         del redox_map[state]
     if 'H' in redox_dict:
@@ -709,7 +670,7 @@ def phreeqcDBextraction(centralDict, commMtrx):
     if 'O' in redox_dict:
         del redox_dict['O']
 
-    
+
     secondary = extract_secondary_species(centralDict['chemPath'], redox_dict, redox_map)
 
     sol = []
@@ -717,14 +678,13 @@ def phreeqcDBextraction(centralDict, commMtrx):
     surf = []
     exch = []
 
-    
+
     def stringCell(conc, comp):
         raise TypeError(f"initial conditions : column {comp!r} holds the text {conc!r} instead of a number")
 
     primToSecSpecies = {}
-    unparsed = {}           # species -> parts of its name matching no master species (decomposition incomplete)
+    unparsed = {}
     if len(commMtrx):
-        # a tuple: its decomposition pattern is built once for every column (_primaryPattern)
         primList = tuple(totPrimSpecies['SOLUTION_MASTER_SPECIES']+
             totPrimSpecies['SURFACE_MASTER_SPECIES']+totPrimSpecies['EXCHANGE_SPECIES']+ totPrimSpecies['EXCHANGE_MASTER_SPECIES']+totPrimSpecies['EXCHANGE_MASTER_ELEMENT']+totPrimSpecies['PHASES'])
         cells =commMtrx.to_numpy(dtype=object) if any(dt.kind not in 'biufc' for dt in commMtrx.dtypes) else None
@@ -744,14 +704,14 @@ def phreeqcDBextraction(centralDict, commMtrx):
 
     for exMaster in totPrimSpecies['EXCHANGE_MASTER_ELEMENT']:
         primToSecSpecies[exMaster] = {exMaster: 1}
-    
+
 
     inverse_redox = {_canonical_charge(species): element for element, species in redox_map.items()}
     for species, composition in primToSecSpecies.items():
         if _canonical_charge(species) in inverse_redox:
             redox_name = inverse_redox[_canonical_charge(species)]
             element = redox_name.split('(')[0]
-    
+
             if element in composition and redox_name not in composition:
                 composition[redox_name] = composition.pop(element)
 
@@ -778,8 +738,8 @@ def phreeqcDBextraction(centralDict, commMtrx):
                 unparsed.pop(comp, None)
                 if fragments:
                     unparsed[comp] = fragments
-    
-                   
+
+
     def withoutStates(names):
         prefixes = {t[:k] for t in names for k, ch in enumerate(t) if ch == '('}
         return [s for s in names if s not in prefixes]
@@ -791,7 +751,7 @@ def phreeqcDBextraction(centralDict, commMtrx):
     else:
         exchangeMaster = withoutStates(totPrimSpecies['EXCHANGE_SPECIES'])
     phaseMaster = withoutStates(totPrimSpecies['PHASES'])
-    
+
     for sp, primDic in primToSecSpecies.items():
         for prim in primDic:
             if prim in surfaceMaster and prim not in surf:
@@ -801,7 +761,6 @@ def phreeqcDBextraction(centralDict, commMtrx):
             elif prim in phaseMaster and prim not in phases:
                 phases += [prim]
             elif prim in exchangeMaster and prim not in exch:
-
                 exch += [prim]
 
     for exMaster in totPrimSpecies['EXCHANGE_MASTER_ELEMENT']:
@@ -823,7 +782,6 @@ def phreeqcDBextraction(centralDict, commMtrx):
     primToSecSpecies['H2O'] = {'H2O':1}
     unparsed.pop('H2O', None)
     if unparsed and not totPrimSpecies['SOLUTION_MASTER_SPECIES']:
-        # no master species at all: not a PhreeqC database (e.g. the .inp file of ORCHESTRA)
         raise ValueError(f"pycte : {centralDict['chemPath']} has no SOLUTION_MASTER_SPECIES block : it is not a PhreeqC "
                          "database (chemPath of chemistryModule 'phreeqc' / 'phreeqcrm', e.g. phreeqc.dat)")
     if unparsed:
@@ -836,11 +794,11 @@ def phreeqcDBextraction(centralDict, commMtrx):
             "nonTrivialDecomposition = {species: {primary species: coefficient}}.")
 
     return primToSecSpecies, sol, phases, surf, exch, fixed, trspt
-    
-    
+
+
 def gemsDBextraction(centralDict):
     print("Extracting xGEMS database", end=" ", flush=True)
-    # absolute paths, no chdir: a relative chemPath ('gems/x-dat.lst', 'x-dat.lst') is read from the run folder
+
     taskPath = os.path.abspath(str(centralDict['chemPath']))
     folder = os.path.dirname(taskPath)
 
@@ -888,11 +846,11 @@ def gemsDBextraction(centralDict):
 
     centralDict.update({
         'transportedSpecies': species_by_class['S'] + species_by_class['W'] + species_by_class['T'],
-        # MultiCompoundTransport: totals of the mobile species (aqueous, water), immobile species kept as they are
-        # (solids, gases)
+
+
         'mobileSpecies': species_by_class['S'] + species_by_class['W'] + species_by_class['T'],
         'independentComponents': icnl_list,
-        # species of the GEMS system; coupledVariables stays the list of the coupled variables (crossDependencies included)
+
         'gemsSpecies': dcnl_list,
         'primToSecSpecies': stoichio_dict,
         'dcClass': dc_class_dict,
@@ -904,9 +862,6 @@ def gemsDBextraction(centralDict):
 
 
 def _dchGrid(content, name):
-    """Temperature (K) and pressure (Pa) range of the thermodynamic data of a DCH file (TKval, Pval grids and their
-    tolerances Ttol, Ptol): {'T': (lo, hi), 'P': (lo, hi), 'file': name}, open bounds as GEMS3K checks them (a value
-    on a bound is 'beyond the interpolation range'); None if the file does not give them."""
     if name.lower().endswith('.json'):
         try:
             data = json.loads(content)
@@ -958,7 +913,6 @@ def _parse_dch_dat(content):
                 continue
             tokens = line.split()
             if all(re.fullmatch(r'-?\d+(\.\d+)?([eE][-+]?\d+)?', t) for t in tokens):
-                # fractional coefficients kept (C-S-H end-members: 0.6667 Si ...), whole ones as int
                 matrix.append([int(v) if v.is_integer() else v for v in map(float, tokens)])
         return matrix
 
@@ -991,7 +945,7 @@ def _parse_dch_json(content):
 def OrchestraDBextraction(centralDict):
     print("Extracting ORCHESTRA database", end=" ", flush=True)
 
-    from . import parse_reactions 
+    from . import parse_reactions
 
     reactions  = parse_reactions.build_reaction_dict(centralDict['chemPath'])
     components = parse_reactions.build_components(centralDict['chemPath'])
@@ -1002,7 +956,7 @@ def OrchestraDBextraction(centralDict):
     stoichReduced = parse_reactions.align_stoich(
     stoich,
     centralDict['systemSpecies'],
-    centralDict['primarySpecies'][-1]) 
+    centralDict['primarySpecies'][-1])
 
     centralDict.update({
         "stoichReduced" : stoichReduced,
@@ -1013,7 +967,6 @@ def OrchestraDBextraction(centralDict):
 
 
 def checkDecomposition(centralDict):
-
     known = (set(centralDict['primarySpecies']['total'])
              | set(centralDict['primarySpecies']['primarySpeciesPhantom']))
 
@@ -1033,7 +986,7 @@ def checkDecomposition(centralDict):
 
 def extract(centralDict):
     startExtract = time.perf_counter()
-    
+
     if centralDict['couplingInfo'][1] == 'PhreeqC':
         print("Extracting PhreeqC database", end=" ", flush=True)
         primToSecSpecies, sol, phases, surf, exch, fixed, trspt = phreeqcDBextraction(centralDict,centralDict['commMtrx'][centralDict['systemSpecies']])
@@ -1043,14 +996,12 @@ def extract(centralDict):
 
     elif centralDict['couplingInfo'][1] == 'xGEMS':
         centralDict.update(gemsDBextraction(centralDict))
-    
-    
-    if centralDict['couplingInfo'][1] == 'PhreeqC':
 
-        
+
+    if centralDict['couplingInfo'][1] == 'PhreeqC':
         centralDict.update({
                             "primToSecSpecies" : primToSecSpecies,
-                            "transportedSpecies" : trspt, 
+                            "transportedSpecies" : trspt,
                             "primarySpecies" : {
                             'solution' : list(dict.fromkeys(sol+['H2O'])),
                             'phases' : phases,
@@ -1058,12 +1009,12 @@ def extract(centralDict):
                             'exchange': exch,
                             'total' :(list(dict.fromkeys(sol+['H2O']))+exch+surf+phases),
                             'primarySpeciesPhantom' : ['pH','ph','pe'],
-                            }})    
+                            }})
 
         checkDecomposition(centralDict)
 
-    
+
     centralDict["extractDBTime"] = time.perf_counter() - startExtract
 
-    print(f"({writeTime((time.perf_counter() - startExtract))})") 
+    print(f"({writeTime((time.perf_counter() - startExtract))})")
     return centralDict

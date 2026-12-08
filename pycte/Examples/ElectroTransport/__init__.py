@@ -1,6 +1,4 @@
-"""NaCl electromigration with water electrolysis (current1.phr of Appelo, VE4 of Lopez-Vizcaino et al. 2026).
-
-    pycte.load("ElectroTransport")"""
+"""NaCl electromigration with water electrolysis (current1.phr of Appelo, VE4 of Lopez-Vizcaino et al. 2026)."""
 from pathlib import Path
 
 import numpy as np

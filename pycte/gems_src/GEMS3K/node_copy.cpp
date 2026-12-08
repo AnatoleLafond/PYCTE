@@ -27,6 +27,7 @@
 
 #include  <sstream>
 #include "node.h"
+#include "thermofun_settings.h"
 #include "num_methods.h"
 #include "gdatastream.h"
 //#include "io_keyvalue.h"
@@ -170,7 +171,7 @@ long int  TNode::GEM_init( const char* ipmfiles_lst_name )
 
         // Creating and initializing the TActivity class instance for this TNode instance
         init_into_gems3k();
-        node_logger->info("Initialization of system {}", char_array_to_string(pmm->stkey,EQ_RKLEN));
+        node_logger->debug("Initialization of system {}", char_array_to_string(pmm->stkey,EQ_RKLEN));
         return 0;
     }
     catch(TError& err)
@@ -201,6 +202,29 @@ void TNode::init_into_gems3k()
     //InitReadActivities( mult_in.c_str(),CSD ); // from DCH file in future?
     multi_ptr()->InitalizeGEM_IPM_Data();              // In future, initialize data in TActivity also
     this->InitCopyActivities( CSD, pmm, CNode );
+    WarnSolidsCodedAqueous();
+}
+
+// A single-species phase outside the aqueous phase whose species is coded as a dissolved species gets the
+// energy terms of a solute, which gives wrong answers: warn once per such phase when the system is loaded.
+void TNode::WarnSolidsCodedAqueous()
+{
+    if( !pmm || !pmm->DCC || !pmm->PHC || !pmm->L1 )
+        return;
+    for( long int k = 0, j = 0; k < pmm->FI; j += pmm->L1[k], k++ )
+    {
+        if( pmm->L1[k] != 1 || pmm->PHC[k] == PH_AQUEL || j >= pmm->L )
+            continue;
+        const char c = pmm->DCC[j];
+        if( c != DC_AQ_SPECIES && c != DC_AQ_PROTON && c != DC_AQ_ELECTRON && c != DC_AQ_SURCOMP
+            && c != DC_AQ_SOLVENT && c != DC_AQ_SOLVCOM )
+            continue;
+        auto trim = []( std::string s ) { s.erase( s.find_last_not_of( ' ' ) + 1 ); return s; };
+        node_logger->warn( "Phase {} has one species, {}, coded '{}' as a dissolved species, so its energy is taken as "
+                           "that of a solute and the results will be wrong. Try: code it 'O' (single-component phase).",
+                           trim( char_array_to_string( pmm->SF[k] + MAXSYMB, MAXPHNAME ) ),
+                           trim( char_array_to_string( pmm->SM[j], MAXDCNAME ) ), c );
+    }
 }
 
 //  Parameters:
@@ -270,7 +294,7 @@ long int  TNode::GEM_init( std::string dch_json, std::string ipm_json,
 
         // Creating and initializing the TActivity class instance for this TNode instance
         init_into_gems3k();
-        node_logger->info("Initialization of system {}", char_array_to_string(pmm->stkey,EQ_RKLEN));
+        node_logger->debug("Initialization of system {}", char_array_to_string(pmm->stkey,EQ_RKLEN));
 
         return 0;
     }
@@ -520,6 +544,8 @@ void TNode::databr_copy( DATABR* otherCNode )
     copyValues( CNode->amru, otherCNode->amru, CSD->nPSb );
     copyValues( CNode->amrl, otherCNode->amrl, CSD->nPSb );
     copyValues( CNode->omPH, otherCNode->omPH, CSD->nPHb );
+    CNode->pHtarget = otherCNode->pHtarget;
+    CNode->Ehtarget = otherCNode->Ehtarget;
 }
 
 
@@ -578,9 +604,11 @@ bool TNode::load_ThermoEngine(const std::string &thermo_file_or_string)
     }
 
 #ifndef NO_THERMOFUN
+    gemsSettings();   // the log levels are set before ThermoFun reads the data
     thermo_engine.reset(new ThermoFun::ThermoEngine(thermo_file_or_string));
-    node_logger->info("ThermoEngine substances: {}", thermo_engine->database().numberOfSubstances());
-    node_logger->info("Read ThermoEngine: {}", thermo_file_or_string);
+    thermofun_settings::configureForGems(*thermo_engine);
+    node_logger->debug("ThermoEngine substances: {}", thermo_engine->database().numberOfSubstances());
+    node_logger->debug("Read ThermoEngine: {}", thermo_file_or_string);
     return true;
 #else
     node_logger->warn("Try read ThermoEngine not in USE_THERMOFUN mode {}", thermo_file_or_string);
@@ -595,14 +623,23 @@ bool TNode::load_all_thermodynamic_from_thermo( double TK, double PPa )
     if( !thermo_engine.get() )
         return false;
     try{
-        node_logger->info("Calc ThermoEngine T: {}  P: {}", TK, PPa);
+        node_logger->debug("Calc ThermoEngine T: {}  P: {}", TK, PPa);
         long int j, jj, k, jb, je=0;
         double G0, P = PPa/bar_to_Pa;
 
         pmm->T = pmm->Tc = TK;
         pmm->TC = pmm->TCc = TK-C_to_K;
         // new API
-        double funT = TK, funP=P*bar_to_Pa;   // T in K, P in Pa
+        double funT = TK;
+        // ThermoFun's property-cache key holds a reference to the P lvalue passed here
+        // (std::tuple<double,double,double&,std::string>), so a plain local would leave cached
+        // keys dangling once this function returns, and a later lookup could return another
+        // substance's properties. Static storage keeps the referent alive at one address; P is
+        // also passed by value, so the ordering stays correct.
+        static thread_local double funP, funPg, funPge;
+        funP = P*bar_to_Pa;   // T in K, P in Pa
+        // the steam calls get the input P (0 = saturation): the liquid calls write Psat into funP
+        funPg = funPge = funP;
 
         DATACH  *dCH = pCSD();
 
@@ -633,19 +670,13 @@ bool TNode::load_all_thermodynamic_from_thermo( double TK, double PPa )
         if( CSD->ccPH[0] == PH_AQUEL )
         {
             std::string h2o_key = dCH->DCNL[pmm->LO];
-            node_logger->info("water-solvent: {}", h2o_key);
+            node_logger->debug("water-solvent: {}", h2o_key);
             auto water_props = thermo_engine->propertiesSolvent(funT, funP, h2o_key);
             auto water_electro = thermo_engine->electroPropertiesSolvent(funT, funP, h2o_key);
 
-            auto water_vapor = thermo_engine->database().getSubstance(h2o_key);
-            water_vapor.setMethod_P( ThermoFun::MethodCorrP_Thrift::type::CPM_GAS);
-
-            ThermoFun::Database db2;
-            db2.addSubstance(water_vapor);
-
-            ThermoFun::ThermoEngine te2(db2);
-            auto water_gas_props = te2.propertiesSolvent(funT, funP, h2o_key);
-            auto water_gas_electro = te2.electroPropertiesSolvent(funT, funP, h2o_key);
+            // Steam: the water record in the vapour state
+            auto water_gas_props = thermo_engine->propertiesSolvent(funT, funPg, h2o_key, 1);
+            auto water_gas_electro = thermo_engine->electroPropertiesSolvent(funT, funPge, h2o_key, 1);
             pmm->denW[0] = water_props.density.val/1e3;
             pmm->epsW[0] = water_electro.epsilon.val;
             pmm->denW[1] = water_props.densityT.val/1e3;
@@ -693,11 +724,11 @@ bool TNode::load_all_thermodynamic_from_thermo( double TK, double PPa )
             // depending on the presence of these arrays in DATACH and Multi structures
             for( j=jb; j<je; j++ )
             {
-                std::string symbol = CSD->DCNL[j];
+                std::string symbol = thermofun_settings::substanceSymbol( *thermo_engine, CSD->DCNL[j], pmm->DCC[j] );
                 auto propAl    = thermo_engine->thermoPropertiesSubstance(funT, funP, symbol);
 
                 G0 = propAl.gibbs_energy.val;
-                pmm->Vol[j] = propAl.volume.val*10;
+                pmm->Vol[j] = propAl.volume.val * thermofun_settings::volume_to_cm3;
                 if( pmm->S0 ) pmm->S0[j] = propAl.entropy.val;
                 if( pmm->H0 ) pmm->H0[j] = propAl.enthalpy.val;
                 if( pmm->Cp0 ) pmm->Cp0[j] = propAl.heat_capacity_cp.val;

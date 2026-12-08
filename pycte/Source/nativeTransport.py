@@ -1,3 +1,4 @@
+"""Native 1D transport: advection, diffusion, dispersion, Nernst-Planck, electrodes and Donnan layer."""
 import bisect
 import operator
 import numpy as np
@@ -23,32 +24,28 @@ except ImportError:
     import timeUnits
     import nahed
     import frames
-
 FARADAY = 96485.33212
 GAS_CONSTANT = 8.314462618
 NP_SPARSE_BANDWIDTH = 80
-NP_NEG_TOL = 1e-14         # mol/L : largest negative concentration clipped by the implicit Nernst-Planck Newton
-NP_POS_FRACTION = 0.9      # a concentration loses at most this fraction of its value per Newton iteration
-NP_COUPLING_SHARE = 1e-6   # implicit Nernst-Planck : a species carrying less than this share of the conductance of every
-                           # face is solved after the potential (block-triangular Newton matrix, same converged solution) ;
-                           # None : every species in the coupled block
-NP_REFACTOR_THETA = 0.2    # implicit Nernst-Planck : LU recomputed when the Newton contraction rate exceeds this value
-NP_HOLD_STEP = (0.7, 1.6)  # implicit Nernst-Planck : step kept (and its LU reused) while the proposed factor is within
-NP_NEWTON_TOL = 1e-9       # implicit Nernst-Planck : estimated relative error of the Newton iterate at convergence
-ADE_TVD_TOL = 1e-10        # implicit van Leer : relative change of the fixed point on the limiter correction
-ADE_TVD_MAX_ITER = 50      # implicit van Leer : iterations before the step is halved
-ADE_TVD_MAX_SPLIT = 12     # implicit van Leer : halvings of a step before the run is stopped
+NP_NEG_TOL = 1e-14
+NP_POS_FRACTION = 0.9
+NP_COUPLING_SHARE = 1e-6
+
+
+NP_REFACTOR_THETA = 0.2
+NP_HOLD_STEP = (0.7, 1.6)
+NP_NEWTON_TOL = 1e-9
+ADE_TVD_TOL = 1e-10
+ADE_TVD_MAX_ITER = 50
+ADE_TVD_MAX_SPLIT = 12
 ADE_TIME_SCHEMES = {'euler': 1.0, 'impliciteuler': 1.0, 'backwardeuler': 1.0,
                     'cranknicolson': 0.5, 'cn': 0.5}
 
-# implicit ADE : LU factorisations of the band matrices, kept from one transport call to the next. The key is the
-# matrix itself (step, operator, boundary rows), so that a change of any coefficient gives a new factorisation
+
 _FACTOR_CACHE = {}
 _FACTOR_CACHE_SIZE = 64
 
 
-# operators built from the settings only (ADE operator and matrix, Nernst-Planck transmissivities and storages): the
-# same at every call of a run, kept by frames.constant for the same setting objects; emptied at the end of a run
 _operators = {}
 _OPERATORS_SIZE = 16
 
@@ -81,12 +78,10 @@ class TransportError(Exception):
     pass
 
 BC_CONDITIONS = ('constant', 'closed', 'flux')
-_parsedConditions = {}          # condition text -> (electrode, condition): parseCondition of a text, kept
+_parsedConditions = {}
 
 
 def parseCondition(bc):
-    # a pure function of the text, called for every species and side at every transport call: the answer kept per
-    # text (a tuple), an error raised again each time as before
     if type(bc) is str:
         found = _parsedConditions.get(bc)
         if found is not None:
@@ -153,24 +148,20 @@ _startTime = operator.itemgetter(0)
 
 
 def conditionAt(entries, t):
-    # entries sorted by start time, all distinct (boundarySchedule): those starting by t + tol are the first ones, the
-    # condition is that of the last of them, found by bisection instead of going through every entry at every call
     tol = 1e-9 * max(1.0, abs(t))
     found = bisect.bisect_right(entries, t + tol, key=_startTime)
     if not found:
-        return [][-1]                                   # no entry: the IndexError of the list of none
+        return [][-1]
     return entries[found - 1][1]
 
 
 def _startsBetween(entries, low, high):
-    """Start times ts of entries (sorted by start time) with low < ts < high."""
     first = bisect.bisect_right(entries, low, key=_startTime)
     last = bisect.bisect_left(entries, high, key=_startTime)
     return [ts for ts, _ in entries[first:last]]
 
 
 def transportSegments(centralDict):
-    # a transport call is split at the start times of the boundary conditions and at the area changes (areaSchedule)
     schedule = centralDict.get('boundarySchedule')
     areaEntries = centralDict.get('areaSchedule') or ()
     dtU, t0 = centralDict['dtStep'], centralDict.get('tTransportStart')
@@ -178,8 +169,8 @@ def transportSegments(centralDict):
         return [(centralDict['boundaryConditions'], dtU, t0)]
     t1 = t0 + dtU
     tol = 1e-9 * max(1.0, abs(t1))
-    # every schedule sorted by start time (boundarySchedule, areaSchedule): its start times inside the call found by
-    # bisection, the same set as from every start time
+
+
     starts = set()
     for entries in schedule or ():
         starts.update(_startsBetween(entries, t0 + tol, t1 - tol))
@@ -191,21 +182,11 @@ def transportSegments(centralDict):
     return [(conditions(a), b - a, a) for a, b in zip(bounds[:-1], bounds[1:])]
 
 
-# areaSchedule = [{'cells': [node indices], 'times': [t1, t2, ...], 'area': [area from t1, area from t2, ...]}] (or one
-# group) : the cross-section area (m2) of these nodes changes at these times (unit timeUnit, > 0) and stays constant in
-# between ; before the first time, the area of the 'area' setting. An area value is a number (every cell of the group)
-# or one value per cell. The area enters the node volume (nodeSize x area) and the conductance of the two half-cells of
-# the node. Cartesian coordinates only.
-#  - area decrease : the removed part of the node leaves the 1D domain with its solution : the concentrations are
-#    unchanged, the solutes of the removed volume are lost ;
-#  - area increase : the added volume is pure water : amounts kept, concentrations x A_before / A_after ; the water
-#    columns (H2O, and the H and O totals of the PhreeqC totals mode) get the water of the added volume (WATER_TOTALS).
 AREA_SCHEDULE_KEYS = ('cells', 'times', 'area')
-WATER_TOTALS = {'H2O': 55.50868, 'O': 55.50868, 'H': 2 * 55.50868}     # mol per kg of pure water
+WATER_TOTALS = {'H2O': 55.50868, 'O': 55.50868, 'H': 2 * 55.50868}
 
 
 def areaSchedule(value, base=None):
-    """Checks areaSchedule ; with base (area of every node, m2), returns [(t, area of every node from t), ...]."""
     groups = [value] if isinstance(value, dict) else value
     if not isinstance(groups, (list, tuple)) or not groups or not all(isinstance(g, dict) for g in groups):
         raise ValueError("expected a group or a list of groups {'cells': [node indices], 'times': [t1, t2, ...], "
@@ -270,12 +251,10 @@ def areaSchedule(value, base=None):
 
 
 def areaAt(centralDict, t, before=False):
-    """Area of every node at time t (unit timeUnit) ; before : just before t (a change at t excluded)."""
     area = centralDict['areaBase']
     tol = 1e-9 * max(1.0, abs(t))
     schedule = centralDict['areaSchedule']
     if isinstance(schedule, list):
-        # sorted by time, distinct (areaSchedule): the changes in effect are the first ones, found by bisection
         found = (bisect.bisect_left(schedule, t - tol, key=_startTime) if before
                  else bisect.bisect_right(schedule, t + tol, key=_startTime))
         return schedule[found - 1][1] if found else area
@@ -287,7 +266,6 @@ def areaAt(centralDict, t, before=False):
 
 
 def areaChange(C, species, before, after):
-    """Concentrations C after the areas of the nodes change from before to after : pure water in the added volume."""
     grow = np.flatnonzero(after > before)
     if not len(grow):
         return C
@@ -549,9 +527,8 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
             return 1
         return max(int(np.ceil(duration / hMax)), 1)
     BC_KIND = {'constant': 'dirichlet', 'closed': 'neumann', 'flux': 'cauchy'}
-    # boundaryConditions, firstBoundary and secondBoundary do not change during a call (basicTransport sets the
-    # conditions of the segment before it): the condition of a side and the boundary of a species, asked for every
-    # species and side (~500 times per call with 120 species), are read once per call and kept (not the errors)
+
+
     sideConditions = {}
     speciesBoundaries = {}
     def sideSetup(side):
@@ -568,8 +545,8 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
             logError('boundaries', f"boundaryConditions[{side}] : {err}")
     def isElectrode(side):
         return sideSetup(side)[0]
-    # the electrode nodes and the current mask depend on electrodeNodes and the number of nodes only: asked at every
-    # sub-step (~2 000 times per call with an imposed current), built once per call (only read by the callers)
+
+
     electrodeKept = {}
     def electrodeNodes():
         found = electrodeKept.get('nodes')
@@ -582,9 +559,6 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
             found = electrodeKept['mask'] = currentMaskOf()
         return found
     def electrodeNodesOf():
-        # electrodeNodes = [i0, iL] : nodes carrying the electrode reactions (default : the two boundary nodes).
-        # The current flows only between them ; the nodes outside (e.g. a reservoir behind the electrode) are
-        # coupled by diffusion only (zero current on their interfaces).
         nodes = centralDict.get('electrodeNodes')
         if nodes is None:
             return 0, n - 1
@@ -636,9 +610,6 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
                            "boundaryTransferCoeff = 0 : nothing enters, the boundary behaves as 'closed'")
         return K, cExt, mask
     def allBoundaries(df):
-        # Dirichlet values of every transported species j (column j) at its boundary nodes, the values of a side
-        # written at once (one iloc per side instead of one df.iat per species and side, ~25 us each): the same values
-        # in the same cells, side 0 before side 1 as before (one node: side 1 wins in both)
         for side, node in ((0, 0), (1, -1)):
             positions, values = [], []
             for j, sp in enumerate(trsptedSpecies):
@@ -686,9 +657,8 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
         return sourceArray(spc), sourceArray(spc, 'transportSink')
     def storeIntegral(spc, I):
         reactionIntegral['species'], reactionIntegral['I'] = list(spc), I
-    # coupling matrix of Nahed & de Lamare (nahed.py, setting nahed) : every mode gives, after each of its time steps,
-    # the Jacobian J of the equation of the step (mol/s ; analytic, or by nahed.fdJacobian of the residual) and the
-    # increment of the unknowns. Measurement only : nothing of the solver is changed.
+
+
     def couplingMonitor(names):
         monitor = nahed.monitorFor(centralDict)
         if monitor is not None:
@@ -698,13 +668,12 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
         monitor.afterStep({'rows': np.asarray(rows, dtype=np.int64), 'cols': np.asarray(cols, dtype=np.int64),
                            'vals': np.asarray(vals, dtype=float), 'du': np.asarray(du, dtype=float),
                            'blockOf': np.asarray(blockOf, dtype=np.int64)}, t=tGlobalStart + tEnd, h=h)
-        # tests only : centralDict['_nahedCheck'] = [] receives nahed.checkJacobian of every step ; check = (residual,
-        # uNew, k, width) with the unknowns ranged node by node (rows, cols and du in that order)
+
+
         if check is not None and isinstance(centralDict.get('_nahedCheck'), list):
             residual, uNew, k, width = check
             centralDict['_nahedCheck'].append(nahed.checkJacobian(residual, uNew, du, rows, cols, vals, k, width))
     def couplingStepFD(monitor, residual, uPrev, uNew, k, width, tEnd, h):
-        # unknowns ranged node by node (k per node) ; J at the end of the step
         rows, cols, vals = nahed.fdJacobian(residual, uNew, k, width)
         couplingStep(monitor, rows, cols, vals, uNew - uPrev, np.arange(len(uNew)) % k, tEnd, h,
                      (residual, uNew, k, width))
@@ -754,14 +723,10 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
         g = lnGamma(act, c)
         return g[:, 1:] - g[:, :-1]
     def operatorSources():
-        # the settings the transport operator is made of: porosity, diffusion coefficient, mesh, area (or the radial
-        # geometry of the call), dispersivity, velocity. trspt and basicTransport give centralDict new objects when
-        # they change (saturation, water mass, Millington-Quirk, areaSchedule): the same objects, the same operator
         return (centralDict.get('porosity'), centralDict.get('diffCoeff'), centralDict.get('dxHalfCell'),
                 centralDict.get('nodeSize'), centralDict.get('area'), centralDict.get('dispersivity'),
                 centralDict.get('velocity'), geom)
     def adeOperator():
-        # the same at every call for the same settings: built once (only read by the callers ; an error raised again)
         return frames.constant(('adeOperator', n, coordSystem), operatorSources(), adeOperatorOf,
                                cache=_operators, size=_OPERATORS_SIZE)
     def adeOperatorOf():
@@ -875,9 +840,6 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
         out[2:] -= Qa * delta
         return out
     def adeResidual(X, Xprev, h, theta, storage, Lb, bDiag, bSrc, fixed, fixVal, Q, tvd, S=None, K=None):
-        # equation of an ADE step (coupling matrix, mol/s) : M (X - Xprev) / h + theta.A(X) + (1 - theta).A(Xprev)
-        # - sources, A = transport operator + Cauchy rows + sink ; theta = 1 for the explicit scheme (equivalent
-        # implicit Euler residual) ; Dirichlet rows : X - value
         def A(Y):
             AY = adeApplyL(Y, Lb)
             if tvd:
@@ -991,12 +953,8 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
             logError('adeImplicit', f"unknown adeTimeScheme '{scheme}' : use 'euler' (implicit Euler, first order) "
                      "or 'crank-nicolson' (second order)")
         return ADE_TIME_SCHEMES[key]
-    # implicit ADE, theta scheme over each of the adeSubSteps steps h :
-    #   (M/h + theta.A) C_new = (M/h - (1 - theta).A) C_old + sources,  A = transport operator + Cauchy rows + sink
-    # theta = 1 : implicit Euler (first order in time), theta = 1/2 : Crank-Nicolson (second order in time).
-    # Upwind : tridiagonal matrix ; LUD : pentadiagonal (second upstream band) ; van Leer : upwind matrix plus the
-    # flux-limited correction (TVD), iterated at the new time level with the same LU (fixed point), the step being
-    # halved when the iteration does not converge. The LU of each matrix is kept (cachedFactorization).
+
+
     def adeImplicit(C, storage, Lb, fixed, fixVal, bDiag, bSrc, Q, S=None, K=None):
         try:
             from scipy.linalg import solve_banded
@@ -1012,8 +970,6 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
         penta = far[0] or far[1]
         stats = {'iterations': 0, 'splits': 0, 'positivity': False}
         if theta < 1:
-            # Crank-Nicolson : the explicit half (1 - theta).A is positive only if (1 - theta).h.max(A/M) <= 1 (<= 1/2
-            # with the van Leer limiter) ; the number of steps is raised to keep it (no oscillation, no negative c)
             diag = np.broadcast_to(Lb[2], C.shape).copy()
             diag[0] += bDiag[0]
             diag[-1] += bDiag[1]
@@ -1036,8 +992,8 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
         C = C.copy()
         C[fixed] = fixVal[fixed]
         I = np.zeros_like(C)
-        # coupling matrix : the species groups are solved one after the other over the whole call ; the state of every
-        # species at the end of each step is kept, the matrices are computed after the last group
+
+
         monitor = couplingMonitor(list(trsptedSpecies))
         traj = None if monitor is None else np.empty((nSteps,) + C.shape)
         C0 = None if monitor is None else C.copy()
@@ -1147,14 +1103,8 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
                                Cp.ravel(), traj[s].ravel(), C.shape[1], width, (s + 1) * h, h)
         storeIntegral(trsptedSpecies, I)
         return C, nSteps, stats
-    # coupling = 'free' (default) : the chemistry sees the free water only, the double layer (DL) is kept by the
-    #            transport from one step to the next (created at t0 from the Donnan equilibrium with the pore water).
-    # coupling = 'totals' : at the start of every transport step the DL counter-ions (charge -sigma.thetaDL) are
-    #            borrowed from the exchangers of the chemistry (columns <model>_X<z>-<element> of commMtrx, read only),
-    #            with the composition of the Donnan equilibrium with the free water ; at the end the chemistry gets
-    #            back all the mobile ions (free water + DL) minus what was borrowed (trspt) : no mass created, the
-    #            chemistry (exchange, buffering of the DL H+) acts on the totals. counterIons = {element: species}
-    #            overrides the default counter-ion of an exchanger element (element + '+z').
+
+
     DONNAN_KEYS = {'porosityDL', 'thickness', 'specificSurface', 'CEC', 'bulkDensity', 'chargeDL', 'stern',
                    'tortuosityDL', 'activityDL', 'coupling', 'counterIons'}
     def donnanSetup(spc, Df, reservoirNodes=()):
@@ -1275,7 +1225,6 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
             T[:, face] = np.where(np.isfinite(Rs), 1.0 / Rs, 0.0)
         return T
     def donnanBorrow(dn, c, par):
-        # coupling 'totals' : DL counter-ions borrowed from the exchangers, mol/L of medium (species x nodes)
         thF, thDL, sigma, phi = par
         spc, z = dn['spc'], dn['z']
         q = np.where(thDL > 0, -sigma * thDL, 0.0)
@@ -1320,13 +1269,10 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
         thF, thDL, sigma, phi = par
         state = centralDict.get('donnanState')
         if dn['coupling'] == 'totals' and centralDict.pop('_donnanBorrow', False):
-            # chemistry output = whole pore water (theta) : the DL is rebuilt from the exchangers
             theta = meshProp(centralDict['porosity'], 0, n)
             T = donnanBorrow(dn, c, par)
             prev = centralDict.get('donnanPrevious')
             if prev and prev['species'] == dn['spc'] and prev['c'].shape == c.shape:
-                # nodes untouched since the previous transport (no chemistry in between, e.g. operatorSplitting =
-                # 'alternative') : same borrowing, so that theta.c + T gives back exactly the previous totals
                 same = np.all(c == prev['c'], axis=0)
                 T = np.where(same[None, :], prev['T'], T)
             centralDict['donnanBorrowed'] = {'species': list(dn['spc']), 'T': T, 'theta': theta}
@@ -1441,8 +1387,6 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
                     break
             return np.maximum(dmax, dstar + mu)
         def donnanResidual(cT, CtotOld, h, par, psi0):
-            # equation of the step (coupling matrix, mol/s) : equivalent implicit Euler residual of the free
-            # concentrations, as adeImplicitDonnan, the parameters of the step and the lagged terms frozen
             thF, thDL, sig, phi = par
             c = cT.T
             psiD = donnanPotential(c, dn['z'], sig, phi, psi0=psi0)[0]
@@ -1640,9 +1584,6 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
                 continue
             cf, psi = sol
             if monitor is not None:
-                # coupling matrix : Jacobian of the step at its converged solution (mol/s), Dirichlet rows : identity.
-                # By differences (fdJacobian) : the Newton matrix leaves out the dependence of the conductances on the
-                # Donnan potential of the neighbour nodes (a coupling between the nodes and the species)
                 def stepResidual(u, Co=CtotPrev, hs=hTry, pa=par, p0=psi):
                     R = system(u.reshape(n, M).T, Co, hs, pa, p0, False)[0]
                     return np.where(fixed, R, 1000.0 * R).ravel()
@@ -1657,19 +1598,8 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
         donnanEnd(dn, cf, Ctot, psi, par, float(centralDict.get('temperature', 298.15)))
         storeIntegral(spc, I)
         return cf.T, stats
-    # ADE with cross-diffusion (crossDiffusion = {target: {driver: K}}) : pure diffusion of coupled fields with a full
-    # (non-diagonal) diffusion matrix, e.g. Soret (driver = temperature), Dufour (target = temperature), or the heat
-    # equation itself (temperature as a transported "species" : speciesDiffCoeff = lambda / rhoCp, speciesPorosity = 1).
-    #   phi_i dC_i/dt = div( phi_i D_i grad C_i + sum_j phi_i K_ij grad C_j ) + phi_i (S_i - Ksink_i C_i)
-    # phi_i, D_i : speciesPorosity / speciesDiffCoeff of the target (porosity / diffCoeff by default) ; K_ij is a pore
-    # coefficient like D_i [m2/s x unit of C_i / unit of C_j], of any sign ; it may vary from node to node.
-    # Finite volumes on the nodes of the mesh (same faces, volumes and half-cell distances as the ADE), face
-    # conductances in series (harmonic mean). All the transported species are solved together, theta scheme
-    # (adeTimeScheme : implicit Euler or Crank-Nicolson) on adeSubSteps equal steps, sparse LU of the block matrix.
-    # Boundaries : 'constant' (Dirichlet) or 'closed' (no total flux, i.e. no direct nor cross flux). No advection.
-    # A driver that is not transported by this call (e.g. the temperature, transported by another instance of
-    # solverInstances) is frozen at its value at the start of the call : its cross flux is an explicit source
-    # (partitioned coupling, first order in the coupling).
+
+
     def adeCrossDiffusionTransport(C_old):
         from scipy.sparse import coo_matrix
         from scipy.sparse.linalg import splu
@@ -1704,13 +1634,12 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
         dxh = meshProp(centralDict['dxHalfCell'], 0, n)
         volume = cellVolume(0, n)
         areaR, areaL = halfCellAreas(0, n)
-        phi = np.array([phi_sp[sp] for sp in spc])                    # (m, n)
+        phi = np.array([phi_sp[sp] for sp in spc])
         if np.any(phi <= 0) or np.any(volume <= 0) or np.any(dxh <= 0):
             logError('crossDiffusion', "porosity, cell volume and dxHalfCell must be > 0")
-        storage = phi * volume[None, :]                               # (m, n)
+        storage = phi * volume[None, :]
 
         def faceConductance(phiT, coef):
-            # conductance of the n - 1 faces for a flux phiT.coef.grad, half cells in series ; sign of coef kept
             mag = np.abs(coef)
             R = []
             for area in (areaR, areaL):
@@ -1726,7 +1655,7 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
             sign = np.sign(coef[:-1] + coef[1:])
             return G * sign
 
-        # operator A (flux balance, A.C = - sum of the fluxes entering each node) as COO triplets
+
         rows, cols, vals = [], [], []
         def addBlock(i, j, G):
             k = np.arange(n - 1)
@@ -1734,7 +1663,7 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
                 rows.append(i * n + a)
                 cols.append(j * n + b)
                 vals.append(v)
-        extSrc = np.zeros((m, n))          # explicit cross fluxes of the drivers not transported by this call
+        extSrc = np.zeros((m, n))
         for i, sp in enumerate(spc):
             D = meshProp(D_sp[sp], 0, n)
             if np.any(D < 0):
@@ -1746,7 +1675,7 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
                     addBlock(i, spc.index(driver), G)
                     continue
                 Cj = commMtrx[driver].to_numpy(dtype=float)
-                flux = G * (Cj[1:] - Cj[:-1])            # entering node k from node k + 1
+                flux = G * (Cj[1:] - Cj[:-1])
                 extSrc[i, :-1] += flux
                 extSrc[i, 1:] -= flux
         N = m * n
@@ -1758,10 +1687,8 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
         nSub = int(centralDict.get('adeSubSteps') or 1)
         h = dt / nSub
         from scipy.sparse import diags
-        # theta scheme written on the increment dX = X_new - X : (M/h + th.B) dX = - B X + M S, B = A + M.Ksink.
-        # Unknowns and equations scaled by the magnitude of each field (Sc^-1 L Sc) : the fields may differ by many
-        # orders of magnitude (temperature ~ 300 K, trace element ~ 1e-7 mol/l) and the LU is only accurate in norm ;
-        # without the scaling (and the increments) the round-off of the large fields pollutes the small ones.
+
+
         B = (A + diags(Mdiag * sink)).tocsr()
         scale = np.array([np.max(np.abs(C[:, i])) or 1.0 for i in range(m)])
         scale = np.where(np.isfinite(scale) & (scale > 0), scale, 1.0)
@@ -1778,8 +1705,6 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
         integral = np.zeros(N)
         monitor = couplingMonitor(spc)
         if monitor is not None:
-            # coupling matrix : matrix of the step M/h + th.B (mol/s), Dirichlet rows : identity ; given with the
-            # unknowns ranged node by node (index l.m + i of the unknown i.n + l of X)
             nm = (np.arange(N) % n) * m + np.arange(N) // n
             Jc = (diags(Mdiag / h) + th * B).tocoo()
             keepJ = ~fixedFlat[Jc.row]
@@ -1846,7 +1771,6 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
             idx = [allSp.index(sp) for sp in trsptedSpecies]
             dG = dLnGamma(activitySetup(allSp), cAll)[idx].T
         if dG is None:
-            # from the operator (kept above), the flow rate and the advection scheme only: built once, only read
             Lb = frames.constant(('adeMatrix', n, Q, advScheme), (T, Tmol, centralDict.get('dxHalfCell')),
                                  lambda: adeMatrix(T, Tmol, Q, None), cache=_operators, size=_OPERATORS_SIZE)
         else:
@@ -1936,9 +1860,6 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
         diff[:, 1:] -= total_flux_interface
         return c + (h * diff / storage) / 1000
     def nernstPlanckRate(c, T, Zc, charged, condBar, storage, dG=None, Z2Cond=None, ZCond=None, K=None):
-        # largest rate (1/s) of the explicit step at the state c : diffusion T, migration in the diffusion potential
-        # |z.condBar.ratio| (same ratio as nernstPlanckStep), activity gradient |T.dG|, Cauchy exchange K ; the explicit
-        # step is stable (and keeps c >= 0) for h.rate <= 1
         cbar = logMeanConcRows(c)
         flux_fick = T * (c[:, 1:] - c[:, :-1])
         if dG is not None:
@@ -1961,8 +1882,6 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
             out[:, -1] += K[1]
         return float(np.max(out / storage))
     def nernstPlanckOperator():
-        # transmissivities and storages of the species: from the settings only (the same objects, the same arrays),
-        # built once and only read by nernstPlanckTransport (an error raised again at every call)
         sources = (centralDict.get('speciesDiffCoeff'), centralDict.get('diffCoeff'), centralDict.get('speciesPorosity'),
                    centralDict.get('porosity'), centralDict.get('dxHalfCell'), centralDict.get('nodeSize'),
                    centralDict.get('area'), geom, trsptedSpecies)
@@ -1991,7 +1910,7 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
         z_by_sp = {sp: speciesValence[sp] for sp in trsptedSpecies}
         C_state = {sp: C_old[sp].to_numpy() for sp in trsptedSpecies}
         nSub = npSubSteps(dt)
-        if isRadial:            # radialSubSteps gives nSub back unchanged otherwise
+        if isRadial:
             for sp in trsptedSpecies:
                 T_sp = np.asarray(T_by_sp[sp])
                 nSub = radialSubSteps(nSub, np.append(T_sp, 0.0), np.insert(T_sp, 0, 0.0), storage_by_sp[sp])
@@ -2020,13 +1939,11 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
         Z2Cond, ZCond = (Zc ** 2) * condBar, Zc * condBar
         if charged.all():
             charged = True
-        # npMaxSubStep (engine.py) only bounds the diffusion : before every sub-step the stability rate is evaluated
-        # with the migration in the diffusion potential and the activity gradient ; if h.rate exceeds the safety
-        # factor, the rest of the call is split into more, shorter sub-steps (unchanged sub-steps otherwise)
+
+
         safety = float(centralDict.get('npCflSafety') or 0.9)
-        # coupling matrix : the potential eliminated by the zero-current condition is restored as a block (psi_0 = 0,
-        # psi_l+1 - psi_l = ratio.dx of the face) ; equation of the step : equivalent implicit Euler residual, the
-        # activity gradient of the step frozen ; current rows : zero current through each face (charged species)
+
+
         monitor = couplingMonitor(spc + ['psi'])
         Mn, kb = len(spc), len(spc) + 1
         chargedMask = Z != 0
@@ -2434,8 +2351,6 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
         ohmic = -R * I_A
         return {'cellVoltage_V': dPsi + float(dPhiEl) + ohmic, 'electrodeOhmic_V': ohmic, 'electrodeResistance_Ohm': R}
     def voltageAt(tAbs, closureMode, closureValue):
-        '''Imposed voltage at the absolute time tAbs (s): rampPotential = [V_start, V_end, duration in timeUnit] goes from
-        V_start to V_end, then stays at V_end; closureValue without a ramp or out of the voltage mode.'''
         ramp = centralDict.get('rampPotential')
         if not ramp or closureMode != 'voltage':
             return closureValue
@@ -2579,7 +2494,7 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
             waterEq = ('H+' in trsptedSpecies) and ('OH-' in trsptedSpecies)
         flux_fick, cbar, cond_bar, numerator0, denominator = nernstPlanckCurrentTerms(C, T_by_sp, z_by_sp, dx_total)
         denominator_safe = np.where(denominator > 0, denominator, 1.0)
-        # closure of each sub-step: rampPotential followed in time (voltageAt), as by nernstPlanckImplicit
+
         closureAt = lambda tSub: voltageAt(tGlobalStart + tSub, closureMode, closureValue)
         I_mol = resolve_imposed_current(numerator0, denominator_safe, dx_total, closureMode, closureAt(0.0), temperature)
         with np.errstate(divide='ignore', invalid='ignore'):
@@ -2612,10 +2527,8 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
         Ksink = None if Ksink is None else Ksink.T
         I = np.zeros_like(c)
         dG = None
-        # coupling matrix : unknowns c and psi (psi_0 = 0, psi_l+1 - psi_l = phi of the face) ; equation of the step :
-        # equivalent implicit Euler residual with the current equation of sgSolveFieldArr, the current I, the water
-        # flow Q and the activity gradient frozen at the end of the step. The field of the end of a step is solved at
-        # the start of the next one (or after the loop) : the matrix of a step is computed there (pending)
+
+
         monitor = couplingMonitor(spc + ['psi'])
         Mn, kb = len(spc), len(spc) + 1
         chargedMask = Z != 0
@@ -2958,9 +2871,8 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
         gScale = float(np.max(((Zc ** 2) * T * 0.5 * (cInit[:, :-1] + cInit[:, 1:])).sum(axis=0))) if N > 1 else 0.0
         if gScale <= 0 and N > 1:
             gScale = float(np.max(((Zc ** 2) * T).sum(axis=0)))
-        # regularisation of the current equation of each face (epsG.dPsi carries current without ions) : relative to
-        # the conductance of that face, not to the largest one of the mesh (reservoir faces), otherwise it carries a
-        # real share of the current in a depleted frit and creates charge there
+
+
         if gScale > 0:
             gFace = ((Zc ** 2) * T * 0.5 * (cInit[:, :-1] + cInit[:, 1:])).sum(axis=0)
             epsG = 1e-12 * np.maximum(gFace, 1e-12 * gScale)
@@ -2997,8 +2909,6 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
             valsK = np.concatenate([valsK, np.ones(N)])
             nodeH, nodeO = colNode[colIsH], colNode[colIsO]
         def matrixPattern(r, cl, shape, csr=False):
-            # matrix of the entries (r, cl), duplicates summed : LAPACK band storage for a square matrix of small
-            # bandwidth, compressed sparse columns (rows with csr) otherwise
             if shape[0] == shape[1] and not csr:
                 kl = int(max(np.max(r - cl, initial=0), 0))
                 ku = int(max(np.max(cl - r, initial=0), 0))
@@ -3016,13 +2926,10 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
                 return np.bincount(pat['flat'], weights=vals, minlength=ldab * n).reshape((ldab, n), order='F')
             data = np.bincount(pat['pos'], weights=vals, minlength=pat['size'])
             return (csr_matrix if pat['csr'] else csc_matrix)((data, pat['indices'], pat['indptr']), shape=pat['shape'])
-        # Newton matrix, one layout per set of coupled species (cplSp, None : every species). Block-triangular layout :
-        # psi and the coupled species are factorised together, every other species is a tridiagonal chain over the
-        # nodes, solved once the coupled block is known. Left out of the matrix, not of the residual (the converged
-        # solution is unchanged, only the Newton convergence rate can be) : the current carried by these species, their
-        # Donnan terms in the rows of the coupled species and the Donnan terms between them
+
+
         lay, layouts, keepLU = {}, {}, {'LU': None, 'h': None, 'ucolQ': None}
-        lastJac = {'vals': None}   # entries of the last Newton matrix assembled (coupling matrix, nahed.py)
+        lastJac = {'vals': None}
         def setLayout(cplSp):
             keepLU['LU'] = None
             key = None if cplSp is None or cplSp.all() else cplSp.tobytes()
@@ -3045,7 +2952,7 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
                     selD = np.flatnonzero(~rowC & ~colC & (rows % nb == cols % nb))
                     side = (cols[selD] - rows[selD]) // nb
                     posD = newR[rows[selD]]
-                    # exact : only neutral species out of the coupled block (no current, no Donnan term)
+
                     layouts[key] = {'cpl': cpl, 'rail': rail, 'nR': nR, 'cplSp': cplSp.copy(),
                                     'exact': not np.any(~cplSp & (Z != 0)),
                                     'nCoupled': int(cplSp.sum()), 'selC': selC, 'selB': selB,
@@ -3060,8 +2967,6 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
             dl, d, du = (np.bincount(p, weights=vals[i], minlength=lay['nR']) for i, p in lay['tri'])
             return assemble(lay['pat'], vals[lay['selC']]), (dl[:-1], d, du[:-1]), assemble(lay['patB'], vals[lay['selB']])
         def coupledSpecies(c, keep=None):
-            # species of the coupled block : the charged species carrying more than NP_COUPLING_SHARE of the
-            # conductance z^2.T.c of a face, H+ and OH- of the water pair, and the species already kept (keep)
             if NP_COUPLING_SHARE is None or N < 2:
                 return None
             cAbs = np.abs(c)
@@ -3107,7 +3012,6 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
             lastJac['vals'] = vals
             return assembleLayout(vals)
         def aleThF(thF, r):
-            # ALE with donnan : the gas displaces the free water only (thF.r), not the double layer
             return thF if r is None else thF * r
         def residual(c, psi, I, Q, cOld, h, Vn, sigma, needJac):
             if dn is not None:
@@ -3275,8 +3179,8 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
             if anyFixed:
                 c[fixed] = fixVal[fixed]
             ucol = borderColumn(sigma) if voltage else None
-            # the LU of the previous steps is kept while the step is unchanged (simplified Newton), and recomputed as
-            # soon as the contraction rate exceeds NP_REFACTOR_THETA
+
+
             if keepLU['LU'] is not None and abs(keepLU['h'] - h) <= 1e-12 * h:
                 LU, ucolQ, refactor = keepLU['LU'], keepLU['ucolQ'], False
             else:
@@ -3304,9 +3208,8 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
                 lastNorm = norm
                 capPsi = max(10.0, 0.5 * float(np.max(np.abs(psi))))
                 alpha = min(1.0, capPsi / mP) if mP > 0 else 1.0
-                # positivity : the step is damped so that no concentration goes below -NP_NEG_TOL (a concentration
-                # can lose at most NP_POS_FRACTION of its value per iteration) ; clipping a larger negative value
-                # would create mass (and charge) and the step-size test below would accept it as converged
+
+
                 neg = (c + alpha * dC < -NP_NEG_TOL) & ~pairRows
                 if np.any(neg):
                     with np.errstate(divide='ignore', invalid='ignore', over='ignore'):
@@ -3326,8 +3229,8 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
                     I = I + alpha * dI
                 if eoOpen:
                     Q = Q + alpha * dQ
-                # error left in the iterate : theta / (1 - theta) times the last correction (the correction itself
-                # before the contraction rate is known)
+
+
                 est = theta / (1.0 - theta) if theta is not None and theta < 0.9 else 1.0
                 if (alpha == 1.0 and clipped <= NP_NEG_TOL
                         and est * float(np.max(np.abs(c - cPrev) / (np.abs(c) + atol))) < NP_NEWTON_TOL
@@ -3401,7 +3304,6 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
         setLayout(coupledSpecies(c))
         monitor = nahed.monitorFor(centralDict)
         if monitor is not None:
-            # coupling matrix of Nahed & de Lamare (nahed.py) : blocks = species i (block i), potential (block M)
             blockOf = np.arange(nU) % nb
             monitor.initial(spc + ['psi'])
         h = min(dt_total, float(centralDict.get('npImplicitStep') or dt_total / 1000.0))
@@ -3411,7 +3313,6 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
         Q = -(float(np.dot(betaPsi, psi[1:] - psi[:-1])) + dpScaled) if eoOpen else 0.0
         eoVolume = 0.0
         while dt_total - t > 1e-12 * dt_total:
-            # end of the call reached in one step, or in two equal ones rather than a full step and a sliver
             rest = dt_total - t
             hTry = rest if rest <= h else (0.5 * rest if rest < 2.0 * h else h)
             Vn = None
@@ -3445,8 +3346,6 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
                 nNewton += it
                 sol, it = newton(c, c, psi, I_mol, Q, hTry, Vn, sigma)
             if sol is None and lay['cpl'] is not None and not lay['exact']:
-                # no convergence with the block-triangular matrix : step retried with the whole matrix, kept for the
-                # rest of the call if it converges (the charged species out of the coupled block were not negligible)
                 nNewton += it
                 stats['wholeMatrix'] += 1
                 cplSp = lay['cplSp']
@@ -3482,10 +3381,6 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
             prev = (c, psi, I_mol, hTry, Q)
             c, psi, I_mol, Q = sol
             if monitor is not None:
-                # coupling matrix (eq. 38-39) : Jacobian [dR/du]^n of this step evaluated at its converged solution,
-                # before the Donnan storage of the step is committed ; the Donnan state of the Newton is restored (the
-                # Newton runs as without the coupling matrix). Increment : the pair H+/OH- is solved for
-                # P = [H+] - [OH-], carried by the column of H+
                 du = np.empty(nU)
                 du[icIdx] = c - prev[0]
                 du[ipIdx] = psi - prev[1]
@@ -3502,8 +3397,6 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
                 uNow = np.empty(nU)
                 uNow[icIdx], uNow[ipIdx] = c, psi
                 if dn is not None and not pair:
-                    # with Donnan the Newton matrix leaves out the dependence of the conductances on the Donnan
-                    # potential of the neighbour nodes : the Jacobian is computed by differences (fdJacobian)
                     couplingStepFD(monitor, stepResidual, uNow - du, uNow, nb, 1, t + hTry, hTry)
                 else:
                     dnKept = {key: dnState.get(key) for key in ('psiIter', 'jac')} if dn is not None else None
@@ -3528,7 +3421,6 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
                     setLayout(grown)
             fac = min(2.0, max(0.5, 0.9 * maxChange / max(change, 1e-12)))
             if hTry < h:
-                # last step(s) of the call, shortened : the next call starts from the full step
                 if fac < 1.0:
                     h = hTry * fac
             elif not NP_HOLD_STEP[0] <= fac <= NP_HOLD_STEP[1]:
@@ -3631,16 +3523,16 @@ def transportCore(centralDict, commMtrx, trsptedSpecies, transportLog):
             closureMode, closureValue = 'current', centralDict['imposedCurrent']
         elif centralDict.get('imposedCurrentDensity'):
             closureMode, closureValue = 'currentDensity', centralDict['imposedCurrentDensity']
-        elif centralDict.get('imposedVoltage') is not None:      # 0 V is a short circuit, not an open circuit
+        elif centralDict.get('imposedVoltage') is not None:
             closureMode, closureValue = 'voltage', centralDict['imposedVoltage']
-        elif centralDict.get('rampPotential'):                    # the ramp alone imposes the voltage
+        elif centralDict.get('rampPotential'):
             closureMode, closureValue = 'voltage', centralDict['rampPotential'][1]
         else:
             closureMode, closureValue = 'current', 0.0
         if centralDict.get('rampPotential') and closureMode != 'voltage':
             logError('rampPotential', "rampPotential is a voltage ramp : it is not used with imposedCurrent / "
                      "imposedCurrentDensity (give imposedVoltage, or no closure, with rampPotential)")
-        # an imposed current (or voltage) crosses the whole column: each end needs an electrode or an open condition
+
         if not (closureMode == 'current' and not closureValue):
             closed = [end for side, end in ((0, 'x = 0'), (1, 'x = L'))
                       if not isElectrode(side) and sideSetup(side)[1] == 'closed']
@@ -3851,7 +3743,6 @@ def _floatColumns(df):
 
 
 def _takeColumns(df, names):
-    """df[names].copy() (same values, same array layout), built from the array for unique float64 columns."""
     names = list(names)
     if len(set(names)) == len(names) and _floatColumns(df):
         positions = frames.indexer(df.columns, names)
@@ -3861,8 +3752,6 @@ def _takeColumns(df, names):
 
 
 def _mixedNumericColumns(df, transported):
-    """Names of the non-float64 columns of df when df has unique columns, every column a numpy integer or float
-    column, and none of those non-float columns transported (nor 'x'); None otherwise."""
     if not df.columns.is_unique or 'x' not in df.columns:
         return None
     names, found = df.columns.tolist(), []
@@ -3876,14 +3765,10 @@ def _mixedNumericColumns(df, transported):
     return found or None
 
 
-_presentLists = {}              # (id(columns), names) -> (columns, names found)
+_presentLists = {}
 
 
 def _presentIn(columns, names):
-    """[s for s in names if s in columns] (a new list). For an Index of str labels and str names, membership in the
-    Index is membership in the set of its labels (hash, then equality): the list is made from that set once, then
-    kept for the same Index object (immutable) and the same names, as frames.indexer keeps its positions; one
-    `in Index` costs ~0.4 us (~70 us for 170 species at every call)."""
     names = list(names)
     if not all(type(s) is str for s in names):
         return [s for s in names if s in columns]
@@ -3903,11 +3788,6 @@ def _presentIn(columns, names):
 
 
 def _writeColumns(df, names, arrays):
-    """df after `df[name] = arrays[name]` for each name, in order (the loop below): built at once, one block of the same
-    values, when the names are the columns of df in their order (distinct), df has float64 columns only and each array
-    is float64 with one value per row. Every column then holds a copy of its array, as after the loop (pandas copies
-    the array of `df[name] = array`, and writes no warning for a column replaced): a frame equal to the loop's, without
-    its one block per column (~60 us per column, then to_numpy() gathering the blocks again)."""
     names = list(names)
     if (len(set(names)) == len(names) and df.columns.is_unique and df.columns.tolist() == names
             and _floatColumns(df)):
@@ -3926,18 +3806,12 @@ def _writeColumns(df, names, arrays):
 
 
 def _allIn(columns, names):
-    """all(name in columns for name in names): for unique columns and names (strings), from the positions kept by
-    frames.indexer (-1 for a missing name)."""
     if columns.is_unique and all(type(name) is str for name in names):
         return bool(np.all(frames.indexer(columns, names) >= 0))
     return all(name in columns for name in names)
 
 
 class _TransportedValues:
-    """The transported columns of a single-process transport call before they become a frame: values (nodes x
-    species, float64), the index and the names. frame() is the frame basicTransport returned before (same values,
-    same layout, same labels); trspt copies the values into its snapshot without it."""
-
     def __init__(self, values, index, names):
         self.values, self.index, self.names = values, index, names
         self.columns = frames.columnIndex(names)
@@ -3953,9 +3827,8 @@ def basicTransport(centralDict, commMtrx, trsptedSpecies, valuesOnly=False):
     if 'consoleDisplay' in centralDict:
         display.configure(centralDict['consoleDisplay'])
     transportLog = []
-    # transported columns as they were, returned when the transport fails (then trspt stops the run): taken only in
-    # that case (the transport never writes into commMtrx), instead of a copy at every call; taken here when a name
-    # is missing, so that its KeyError is raised at the same place as before
+
+
     columns = commMtrx.columns
     C_unchanged = None if _allIn(columns, trsptedSpecies) else _takeColumns(commMtrx, trsptedSpecies)
     saved = {k: centralDict.get(k) for k in ('boundaryConditions', 'dtStep', 'tTransportStart', 'area')}
@@ -3964,8 +3837,8 @@ def basicTransport(centralDict, commMtrx, trsptedSpecies, valuesOnly=False):
     try:
         C = commMtrx
         segments = transportSegments(centralDict)
-        # areaSchedule : area of the segment, from the area of the end of the previous call (areaActive) ; the volume
-        # added to a node is pure water (areaChange, on a copy : commMtrx is never written)
+
+
         areaPrev = centralDict.get('areaActive') if centralDict.get('areaSchedule') else None
         for k, (bc, dtSeg, tSeg) in enumerate(segments):
             if list(bc) != list(centralDict.get('bcActive') or bc):
@@ -3998,7 +3871,7 @@ def basicTransport(centralDict, commMtrx, trsptedSpecies, valuesOnly=False):
             if seg is not None:
                 integral = seg if integral is None else integral + seg
             if k == len(segments) - 1 and values.dtype == np.float64 and C.columns.is_unique:
-                if valuesOnly:              # single process (trspt): the frame built only if trspt needs it
+                if valuesOnly:
                     return _TransportedValues(values, C.index, trsptedSpecies), False, transportLog, integral, calcWall
                 return (pd.DataFrame(values.T.copy().T, index=C.index, columns=frames.columnIndex(trsptedSpecies)), False,
                         transportLog, integral, calcWall)
@@ -4029,8 +3902,8 @@ def writeWarningLog(centralDict, transportLog):
     transportLog = merged
     if not transportLog:
         return
-    # console display by the main process only (basicTransport may run in a worker), above the progress bar, where
-    # a warning is shown once per origin: its values (a cell voltage, ...) change from one step to the next
+
+
     for entry in transportLog:
         text = f"{entry['level']} ({entry['where']}) : {entry['message'].rstrip()}"
         if entry['level'] == 'WARNING' and not display.stepByStep():
@@ -4039,7 +3912,7 @@ def writeWarningLog(centralDict, transportLog):
             display.message(text)
     nErr = sum(entry['level'] == 'ERROR' for entry in transportLog)
     report = [f"nativeTransport, time = {centralDict['tStep']}{centralDict['timeUnit']}, "
-              f"time step n°{centralDict['lStep']+1} : {nErr} error(s), {len(transportLog) - nErr} warning(s)\n"]
+              f"time step #{centralDict['lStep']+1} : {nErr} error(s), {len(transportLog) - nErr} warning(s)\n"]
     for entry in transportLog:
         count = f" [x{entry['count']}]" if entry['count'] > 1 else ""
         lines = entry['message'].rstrip('\n').split('\n')
@@ -4049,41 +3922,31 @@ def writeWarningLog(centralDict, transportLog):
     warningManager.block("".join(report), len(transportLog))
 
 
-
 _PROCESS_CALL_COST = 0.005
 _PROCESS_START_COST = 2.0
-# choice between worker processes and a single process, per instance (solverInstances; None: single nativeTransport)
+
 _transportProcesses = {}
 
 
 def resetProcesses():
-    """End of run: the choice between worker processes and a single process is made again at the next run; the
-    operators kept for the settings of the run are released."""
     _transportProcesses.clear()
     _operators.clear()
 
 
-# transportThreads > 1: keys of centralDict that the worker code (basicTransport and what it runs with centralDict)
-# never reads, left out of the dictionary pickled for each worker at every call: the time steps of the run (dtpycte,
-# 370 kB for 100 000 steps), the output settings, data of the chemistry. tests/test_worker_dicts.py checks that the
-# worker code never names them
 WORKER_SKIP = frozenset({'dtpycte', 'output', 'stoichPhreeqC', 'stoichReduced', 'reactions', 'primToSecSpecies',
                          'nativeSpeciationU', 'transportReactionIntegral'})
 
 
 def _workerDict(centralDict):
-    """centralDict for the transport workers: the same values (same objects), without the keys of WORKER_SKIP."""
     return {k: v for k, v in centralDict.items() if k not in WORKER_SKIP}
 
 
 def _chooseProcesses(centralDict, calcWall):
-    """After a single-process call: worker processes kept only if their gain over the remaining steps exceeds their cost."""
     n = centralDict['transportThreads']
     remaining = max(len(centralDict.get('dtpycte') or []) - centralDict.get('lStep', 0), 1)
     gain = remaining * (calcWall * (1.0 - 1.0 / n) - _PROCESS_CALL_COST) - _PROCESS_START_COST
     _transportProcesses[centralDict.get('solverInstance')] = gain > 0
     if gain > 0:
-        # worker processes started now, during the speciation that follows, instead of at the next transport call
         warningManager.warm(n)
     else:
         warningManager.info(f"{centralDict.get('solverInstance') or 'nativeTransport'} : transportThreads = {n} not used : a transport call takes "
@@ -4092,7 +3955,7 @@ def _chooseProcesses(centralDict, calcWall):
                             "single-process transport (same results)")
 
 
-_transportColumns = [None]       # columns Index of the commMtrx built by the last call of trspt
+_transportColumns = [None]
 
 
 def trspt(centralDict):
@@ -4174,7 +4037,7 @@ def trspt(centralDict):
             else:
                 src = {s: (np.asarray(v, dtype=float) / waterMass if s in waterCols else v) for s, v in src.items()}
             centralDict['transportSource'] = src
-        # the frame given to the transport, in one process or in the worker processes (same frame in both cases)
+
         if _floatColumns(moles):
             conc = moles.to_numpy(dtype=float, copy=True)
             iw = frames.indexer(moles.columns, waterCols)
@@ -4188,18 +4051,13 @@ def trspt(centralDict):
     transportedSet = set(centralDict['transportedSpecies'])
     otherColumns = [s for s in initialColumns if s not in transportedSet]
     snapshot = None
-    # donnan coupling 'totals' converts the frame after the transport to float64 (to_numpy(dtype=float), below): a
-    # frame of numpy int and float columns (e.g. 'time', an int dt) is taken as a float snapshot too, with the same
-    # values at the end. Its non-float columns not transported are put back as they were in the frame of the
-    # 'transport' output, written before that conversion; without the conversion (no double layer borrowed), the frame
-    # of the pandas path is built (mixedTotals: those columns, entryFrame: commMtrx as given)
+
+
     entryFrame = centralDict['commMtrx']
     mixedTotals = None
     if donnanTotals and waterMass is None and threads == 1 and not _floatColumns(entryFrame):
         mixedTotals = _mixedNumericColumns(entryFrame, transportedSet)
     if _floatColumns(centralDict['commMtrx']) or mixedTotals is not None:
-        # x as before the transport: its column of the snapshot (taken before anything is written into it), the values
-        # of commMtrx['x'].copy(); that Series is built only if the pandas path below needs it (xSaved)
         xPosition = initialIndex.get_loc('x')
         snapshot = centralDict['commMtrx'].to_numpy(dtype=float, copy=True)
         snapshotIndex = centralDict['commMtrx'].index
@@ -4210,17 +4068,9 @@ def trspt(centralDict):
         commMtrxOther = centralDict["commMtrx"][(otherColumns)].copy()
 
     def xSaved():
-        """centralDict['commMtrx']['x'].copy() as it was before the transport."""
         return xSave if xSave is not None else pd.Series(xValues.copy(), index=snapshotIndex, name='x')
 
     def assemble(parts):
-        '''commMtrx after the transport, on the snapshot: the transported columns of `parts` (frames of float64 columns
-        on the nodes of the snapshot), x as before the transport, amounts again with the water mass. The same frame
-        in one process (one part) and with worker processes (one part per process) as the pandas path below (concat,
-        x, then water mass) would give, assembled at once.'''
-        # pd.Index(initialColumns), the columns of the new commMtrx: the one built at the previous call when the
-        # speciation gave it back (same labels, built the same way), so that the positions found on it are kept
-        # from one step to the next (frames.indexer)
         last = _transportColumns[0]
         columnIndex = last if last is not None and initialIndex is last else pd.Index(initialColumns)
         _transportColumns[0] = columnIndex
@@ -4269,12 +4119,11 @@ def trspt(centralDict):
         if centralDict['transportThreads'] > 1 and processes is None and not abort:
             _chooseProcesses(centralDict, calcWall)
         if mixedTotals is not None and (abort or centralDict.get('donnanBorrowed') is None):
-            # no conversion to float64 at the end: the pandas path, on commMtrx as given
             snapshot = None
             xSave = entryFrame['x'].copy()
             commMtrxOther = entryFrame[otherColumns].copy()
             mixedTotals = None
-        # _floatColumns of the frame: its values are float64, its columns those of the names
+
         if snapshot is not None and not abort and (C_new.columns.is_unique if isinstance(C_new, _TransportedValues)
                                                    else _floatColumns(C_new)):
             commMtrxTrspt = assemble([C_new])
@@ -4295,10 +4144,9 @@ def trspt(centralDict):
 
     writeWarningLog(centralDict, transportLog)
     if abort:
-        raise RuntimeError(f"nativeTransport : fatal error at time step n°{centralDict['lStep'] + 1} (error report "
+        raise RuntimeError(f"nativeTransport : fatal error at time step #{centralDict['lStep'] + 1} (error report "
                            "above in warning.log)")
     if centralDict.get('areaSchedule') and centralDict.get('tTransportStart') is not None:
-        # area of the last segment of the call : the next call starts from it (pure water added if it grows)
         centralDict['areaActive'] = areaAt(centralDict, float(centralDict['tTransportStart'])
                                            + float(centralDict['dtStep']), before=True)
 
@@ -4317,10 +4165,8 @@ def trspt(centralDict):
         centralDict.pop('transportReactionIntegral', None)
     else:
         centralDict['transportReactionIntegral'] = integral
-    
+
     if outputManager.wanted(centralDict, 'transport'):
-        # extra columns gathered then joined at once: one insert per column fragments the frame
-        # (pandas PerformanceWarning at every step)
         extra = {}
         if 'currentTotal' in centralDict:
             extra['psi'] = centralDict['electricPotential']
@@ -4344,7 +4190,6 @@ def trspt(centralDict):
         if extra:
             extraDf = pd.DataFrame(extra, index=commMtrxTrspt.index)
             if _floatColumns(commMtrxTrspt) and _floatColumns(extraDf):
-                # the frame of the concat below, assembled at once (float64 columns only)
                 kept = ~commMtrxTrspt.columns.isin(extraDf.columns)
                 outDf = pd.DataFrame(np.hstack([commMtrxTrspt.to_numpy()[:, kept], extraDf.to_numpy()]),
                                      index=commMtrxTrspt.index,
@@ -4353,9 +4198,8 @@ def trspt(centralDict):
                 outDf = pd.concat([commMtrxTrspt.drop(columns=commMtrxTrspt.columns.intersection(extraDf.columns)),
                                    extraDf], axis=1)
         else:
-            outDf = commMtrxTrspt           # outputManager.write copies it
+            outDf = commMtrxTrspt
         if mixedTotals:
-            # the non-float columns as in the frame of the pandas path (their values, never transported, unchanged)
             restored = [c for c in mixedTotals if c in outDf.columns and not (extra and c in extra)]
             if restored:
                 outDf = outDf.copy()
@@ -4365,9 +4209,6 @@ def trspt(centralDict):
     centralDict.pop('_donnanBorrow', None)
     borrowed = centralDict.pop('donnanBorrowed', None)
     if borrowed is not None:
-        # donnan coupling 'totals' : the chemistry gets every mobile ion (free water + DL) minus the counter-ions
-        # borrowed from the exchangers, as a concentration in the whole pore water (theta) ; the transport output
-        # above keeps the free-water concentrations and the *_DL columns
         state = centralDict.pop('donnanState')
         if state['species'] != borrowed['species'] or state['Ctot'].shape != borrowed['T'].shape:
             raise ValueError("nativeTransport : donnan coupling = 'totals', inconsistent double-layer state")

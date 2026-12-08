@@ -206,6 +206,24 @@ public:
     static size_t log_file_size;
     static size_t log_file_count;
     static bool log_thermodynamic;
+    /// HKF g function: T (K) where its difference function f has faded out, key "hkf-tfmax" of the section "thermodynamics".
+    /// 628.15 (355 C) is the rule of SUPCRT92. A higher value fades f out smoothly between 355 C and this T.
+    static double hkf_tfmax;
+
+    /// Failure reports, section "failure" of the settings file. A failed GEM_run() call gets a report with the
+    /// reason and tips (key "report", default true). Only the first "report-max" reports are logged (default 10);
+    /// later ones are kept in TNode::lastFailureReport() only. A BAD result is reported only with "report-bad" (default false).
+    /// The first "dump-max" failed calls also write their
+    /// input files and the report into "dump-directory" (default 1 call; the logs directory or the current one).
+    static bool failure_report;
+    static long failure_report_max;
+    static long failure_dump_max;
+    static std::string failure_dump_directory;
+    /// A BAD result (a result that did not pass every check) gets a report only if this is true (key "report-bad", default false).
+    static bool failure_report_bad;
+    /// Set the failure reports from a program. A negative limit leaves that limit unchanged.
+    /// report_bad: 1 reports BAD results too, 0 reports only failures without a result, -1 leaves it unchanged.
+    static void set_failure_report( bool on, long report_max = -1, long dump_max = -1, int report_bad = -1 );
 
     /// Add default logger directory if only the file name
     static std::string with_directory(const std::string& logfile_name);
@@ -232,7 +250,7 @@ private:
     // logger internal data --------------------------------
     std::optional<TJsonConfig> log_section;
     std::set<std::string> gems3k_loggers = default_gems3k_loggers;
-    std::string gems3k_logger_level = "info";
+    std::string gems3k_logger_level = "warn";
 
     /// Get the output level for module logger.
     /// @param module_name Name of the logger.

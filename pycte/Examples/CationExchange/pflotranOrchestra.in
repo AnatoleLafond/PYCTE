@@ -111,10 +111,10 @@ MATERIAL_PROPERTY HD
   ID 1
   POROSITY 1 # 0.61
   TORTUOSITY 1.0
-  # alpha = 0.002 m dans ref.pqi. Le transport GIRT est upwind implicite d'ordre 1 : il ajoute une
-  # dispersivite numerique ~ dx/2 + v.dt/2 = 0.001 + 2.778e-6*20/2 = 0.00103 m (dx = 0.002 m, dt <= 20 s).
-  # Dispersivite physique entree = 0.002 - 0.00103 pour que la dispersion totale soit celle de PHREEQC.
-  # Revenir a 0.002 pour la dispersivite physique seule.
+  # alpha = 0.002 m in ref.pqi. GIRT transport is first order implicit upwind: it adds a
+  # numerical dispersivity ~ dx/2 + v.dt/2 = 0.001 + 2.778e-6*20/2 = 0.00103 m (dx = 0.002 m, dt <= 20 s).
+  # Physical dispersivity given = 0.002 - 0.00103 so that the total dispersion is that of PHREEQC.
+  # Set back to 0.002 for the physical dispersivity alone.
   LONGITUDINAL_DISPERSIVITY 0.00097
   #PERMEABILITY
   #  PERM_ISO 5.43d-13
@@ -163,15 +163,15 @@ TRANSPORT_CONDITION Initial
     0.d0 Initial
   /
 END
-# sortie : flux diffusif nul, seule l'advection sort (= flux de PHREEQC, closed/Outflow de nativeTransport)
+# outlet: zero diffusive flux, only advection leaves (= PHREEQC flux, closed/Outflow of nativeTransport)
 TRANSPORT_CONDITION east
   TYPE ZERO_GRADIENT
   CONSTRAINT_LIST
     0.d0 Initial
   /
 END
-# entree : condition de 3e type (Robin / Danckwerts) en flux entrant, v.c - D.dc/dx = v.c_Inlet1
-# (= flux de PHREEQC et de nativeTransport) ; DIRICHLET ajoutait un flux dispersif sur la demi-maille
+# inlet: third type condition (Robin / Danckwerts) on the inflow, v.c - D.dc/dx = v.c_Inlet1
+# (= flux of PHREEQC and nativeTransport); DIRICHLET added a dispersive flux over the half cell
 TRANSPORT_CONDITION west
   TYPE ZERO_GRADIENT
   CONSTRAINT_LIST

@@ -1,7 +1,4 @@
-"""Multicomponent electromigration (VE3 of Lopez-Vizcaino et al. 2026), implicit Nernst-Planck.
-
-    pycte.load("LactateAcetate")          # MnO4- injected
-    pycte.injectedAnion("Lactate-")       # lactate injected"""
+"""Multicomponent electromigration (VE3 of Lopez-Vizcaino et al. 2026), implicit Nernst-Planck."""
 from pathlib import Path
 
 _DIR = Path(__file__).parent

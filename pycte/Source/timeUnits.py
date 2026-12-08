@@ -1,4 +1,4 @@
-"""Time units (timeUnit keyword) and conversion to seconds; an unknown unit is an error."""
+"""Time units (timeUnit keyword) and conversion to seconds."""
 
 SECONDS = {
     's': 1.0, 'sec': 1.0, 'second': 1.0, 'seconds': 1.0,
@@ -12,7 +12,6 @@ _SHORT = {1.0: 's', 60.0: 'min', 3600.0: 'h', 86400.0: 'd', 31557600.0: 'y'}
 
 
 def secondsPerUnit(unit):
-    """Seconds in one `unit` (year = 365.25 days); ValueError if unknown."""
     factor = SECONDS.get(str(unit).strip().lower())
     if factor is None:
         raise ValueError(f"pycte : unknown timeUnit {unit!r} (use one of {', '.join(SECONDS)})")
@@ -20,10 +19,8 @@ def secondsPerUnit(unit):
 
 
 def toSeconds(value, unit):
-    """`value` expressed in `unit` -> seconds."""
     return value * secondsPerUnit(unit)
 
 
 def shortName(unit):
-    """Short name of `unit`: 's', 'min', 'h', 'd' or 'y'."""
     return _SHORT[secondsPerUnit(unit)]

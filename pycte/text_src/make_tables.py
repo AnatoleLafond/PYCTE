@@ -1,10 +1,8 @@
-"""Writes floatText_tables.h, the tables of powers of 5 of floatText.c (Ryu, U. Adams, PLDI 2018: the 'full table' of
-d2s with DOUBLE_POW5_BITCOUNT = DOUBLE_POW5_INV_BITCOUNT = 125), computed exactly with Python integers.
+"""Writes floatText_tables.h, the Ryu tables of powers of 5 used by floatText.c (125 bits, exact integer arithmetic).
 
-    python make_tables.py      (in this folder; the header is kept in the sources, this script only remakes it)
+    python make_tables.py      (run in this folder)
 
-POW5[i] = 5^i shifted to 125 significant bits (i = 0 .. 325, rounded down), POW5_INV[i] = floor(2^(len(5^i) - 1 + 125) /
-5^i) + 1 (i = 0 .. 341), each as {low 64 bits, high 64 bits}."""
+Each entry is stored as {low 64 bits, high 64 bits}."""
 from pathlib import Path
 
 POW5_BITCOUNT = 125

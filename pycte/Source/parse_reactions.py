@@ -1,4 +1,4 @@
-"""Parser of ORCHESTRA .inp databases: reactions, components (elements, sorption sites), stoichiometric matrix."""
+"""Parser of ORCHESTRA .inp databases: reactions, components and stoichiometric matrix."""
 import os
 import re
 import sys
@@ -13,7 +13,6 @@ except ImportError:
 
 
 def split_top_level(s):
-    """Splits on commas outside quotes and parentheses."""
     parts = []
     buf = []
     depth = 0
@@ -40,7 +39,6 @@ def split_top_level(s):
 
 
 def strip_comments(text):
-    """Removes '//' comments outside quoted strings."""
     out, in_quotes, i, n = [], False, 0, len(text)
     while i < n:
         ch = text[i]
@@ -58,7 +56,6 @@ def strip_comments(text):
 
 
 def parse_tagged_calls(text, tag):
-    """Argument strings of every @<tag>(...) call."""
     calls = []
     for m in re.finditer(r'@' + re.escape(tag) + r'\s*\(', text):
         start = m.end()
@@ -80,7 +77,6 @@ def parse_tagged_calls(text, tag):
 
 
 def parse_logkreaction_calls(text):
-    """Backward-compatible alias."""
     return parse_tagged_calls(text, 'logKreaction')
 
 
@@ -96,8 +92,6 @@ _texts = {}
 
 
 def _read(filepath):
-    """Text of the .inp file without its comments, read once per file version (path, modification time, size) instead
-    of once per builder."""
     path = os.path.abspath(str(filepath))
     try:
         key = (path, os.path.getmtime(path), os.path.getsize(path))
@@ -115,7 +109,6 @@ def _read(filepath):
 
 
 def build_reaction_dict(filepath):
-    """{product: {reactant: coefficient, ...}} for every @logKreaction."""
     text = _read(filepath)
     reactions = {}
     for call in parse_logkreaction_calls(text):
@@ -140,7 +133,6 @@ def build_reaction_dict(filepath):
 
 
 def build_primary_entities(filepath):
-    """@primary_entity calls -> {element: arguments} (sites excluded)."""
     text = _read(filepath)
     primary_entities = {}
     for call in parse_tagged_calls(text, 'primary_entity'):
@@ -153,7 +145,6 @@ def build_primary_entities(filepath):
 
 
 def build_adsorption_models(filepath):
-    """@adsmodel calls -> {model: {phase, concentration, type}}."""
     text = _read(filepath)
     models = {}
     for call in parse_tagged_calls(text, 'adsmodel'):
@@ -169,7 +160,6 @@ def build_adsorption_models(filepath):
 
 
 def build_surface_sites(filepath):
-    """@surfsite calls -> {<model>_<site>: properties, with the 'total' site density}."""
     text = _read(filepath)
     models = build_adsorption_models(filepath)
     sites = {}
@@ -192,7 +182,6 @@ def build_surface_sites(filepath):
 
 
 def build_surface_species(filepath):
-    """@surfspecies calls -> {sorbed species: properties}."""
     text = _read(filepath)
     out = {}
     for call in parse_tagged_calls(text, 'surfspecies'):
@@ -207,7 +196,6 @@ def build_surface_species(filepath):
 
 
 def build_components(filepath):
-    """Every master unknown: @primary_entity elements and @surfsite sites."""
     comps = {}
     for name, args in build_primary_entities(filepath).items():
         comps[name] = {'kind': 'element', 'args': args}
@@ -220,7 +208,6 @@ def build_components(filepath):
 
 
 def site_column_map(components):
-    """{site: (column, factor)}: a single-site model uses its model name and coef / nsites."""
     sites = {n: v for n, v in components.items() if v.get('kind') == 'site'}
     per_model = {}
     for name, info in sites.items():
@@ -240,7 +227,6 @@ def site_column_map(components):
 
 
 def build_alias_map(filepath, extra=None):
-    """PHREEQC -> ORCHESTRA names of the sorbed species (e.g. CaX2 -> Exch_X2-Ca)."""
     aliases = {}
     for orch, info in build_surface_species(filepath).items():
         site, raw = info['site'], info['raw']
@@ -262,7 +248,6 @@ def _as_set(components):
 
 
 def find_implicit_primaries(reactions, components):
-    """Reactants neither defined as products nor declared as components."""
     known = _as_set(components)
     return {r for reactants in reactions.values() for r in reactants
             if r not in known and r not in reactions}
@@ -270,7 +255,7 @@ def find_implicit_primaries(reactions, components):
 
 def resolve_to_primary(species, reactions, primary_set, _cache=None, _stack=None,
                        on_unknown='primary', unknown_seen=None):
-    """Species -> {component: coefficient}, substituting reactions recursively."""
+
     if _cache is None:
         _cache = {}
     if _stack is None:
@@ -316,7 +301,6 @@ def resolve_to_primary(species, reactions, primary_set, _cache=None, _stack=None
 
 
 def resolve_reactions_to_primary(reactions, components, on_unknown='primary'):
-    """resolve_to_primary for every species of `reactions`."""
     primary_set = _as_set(components)
     if on_unknown == 'primary':
         primary_set |= find_implicit_primaries(reactions, components)
@@ -327,7 +311,6 @@ def resolve_reactions_to_primary(reactions, components, on_unknown='primary'):
 
 
 def component_list(reactions, components, on_unknown='primary'):
-    """Matrix columns: declared components, then leftover roots."""
     cols = list(components)
     if on_unknown == 'primary':
         cols += sorted(find_implicit_primaries(reactions, components))
@@ -337,7 +320,7 @@ def component_list(reactions, components, on_unknown='primary'):
 def build_stoich_matrix(reactions, components, species_list, filepath=None,
                         aliases=None, on_unknown='primary', verbose=True,
                         site_columns='model'):
-    """(species x components) stoichiometric matrix, rows in the order of `species_list`."""
+
     components = dict(components) if isinstance(components, dict) \
         else {c: {'kind': 'element'} for c in components}
     if filepath:
@@ -398,32 +381,29 @@ def build_stoich_matrix(reactions, components, species_list, filepath=None,
 build_stoich_matrixD = build_stoich_matrix
 
 
-
 def align_stoich(stoich, species_list, component_list_, strict=True, verbose=True):
-    """Stoichiometric matrix restricted to `species` and `components`, in that order."""
     species_list = list(species_list)
     component_list_ = list(component_list_)
- 
+
     missing_rows = [s for s in species_list if s not in stoich.index]
     missing_cols = [c for c in component_list_ if c not in stoich.columns]
     if strict and (missing_rows or missing_cols):
         raise KeyError(
             f"Not in the species matrix : {missing_rows}, "
             f"components: {missing_cols}. Re-build this matriw with these species in species_list, or give strict=False for zeros values.")
- 
+
     out = stoich.reindex(index=species_list, columns=component_list_,
                          fill_value=0.0)
- 
+
     if verbose:
         dropped = [c for c in stoich.columns if c not in component_list_]
         lost = {c: float(stoich.loc[species_list, c].abs().sum())
                 for c in dropped if c in stoich.columns}
         lost = {c: v for c, v in lost.items() if v > 0}
     return out
- 
+
 
 def sorbed_species(filepath):
-    """Names of the sorbed species."""
     return list(build_surface_species(filepath))
 
 

@@ -1,5 +1,4 @@
-"""Native geochemical equilibrium solver: aqueous, mineral, gas, exchange and surface speciation (phreeqc.dat or JSON)."""
-
+"""Native geochemical equilibrium solver: aqueous, mineral, gas, exchange and surface speciation."""
 from __future__ import annotations
 import json
 import math
@@ -15,7 +14,6 @@ __all__ = ["Database", "ChemicalSystem", "Speciation", "Result", "Timings",
            "ConvergenceError", "diagnose", "find_database",
            "default_phreeqc_database",
            "dh_constants", "log_gamma", "pr_fugacity", "__version__"]
-
 
 
 R_KJ = 8.314462618e-3
@@ -42,12 +40,10 @@ _CHARGE_RE = re.compile(r"([+-])(\d*)$")
 
 
 def _f(x: str) -> float:
-    """Float tolerant to the separators of phreeqc.dat ('1.506;')."""
     return float(x.strip().rstrip(";,").strip())
 
 
 def parse_charge(name: str) -> int:
-    """Charge of a species deduced from its name ('Ca+2' -> 2, 'CO3-2' -> -2)."""
     m = _CHARGE_RE.search(name)
     if not m:
         return 0
@@ -56,7 +52,6 @@ def parse_charge(name: str) -> int:
 
 
 def split_terms(side: str) -> list[tuple[float, str]]:
-    """One side of a reaction -> [(coefficient, species)], split on whitespace."""
     terms = []
     sign, coef = 1.0, None
     for token in side.split():
@@ -82,7 +77,6 @@ def split_terms(side: str) -> list[tuple[float, str]]:
 
 
 def parse_reaction(line: str) -> dict[str, float]:
-    """'CaCO3 = Ca+2 + CO3-2' -> {'CaCO3': -1, 'Ca+2': 1, 'CO3-2': 1} (products positive)."""
     lhs, rhs = line.split("=", 1)
     stoich: dict[str, float] = {}
     for coef, name in split_terms(lhs):
@@ -93,7 +87,6 @@ def parse_reaction(line: str) -> dict[str, float]:
 
 
 def find_database(name: str = "phreeqc.dat") -> str:
-    """Database path: as given, NATIVESPECIATION_DATABASE, current folder, then module folder."""
     import os
 
     candidates = [Path(name)]
@@ -113,7 +106,6 @@ def find_database(name: str = "phreeqc.dat") -> str:
 
 
 def default_phreeqc_database(name: str = "phreeqc.dat") -> str:
-    """Former name of find_database."""
     warnings.warn(
         "default_phreeqc_database is replaced by find_database (current folder, module folder or "
         "NATIVESPECIATION_DATABASE).",
@@ -123,7 +115,6 @@ def default_phreeqc_database(name: str = "phreeqc.dat") -> str:
 
 @dataclass
 class Species:
-    """Secondary species (aqueous, exchange or surface)."""
     name: str
     stoich: dict[str, float]
     log_k: float = 0.0
@@ -140,7 +131,6 @@ class Species:
 
 @dataclass
 class Phase:
-    """Mineral or gas phase; stoich holds the right-hand side of its dissolution only."""
     name: str
     solid: str
     stoich: dict[str, float]
@@ -158,14 +148,12 @@ class Phase:
 
 @dataclass
 class Master:
-    """Master species associated with an element (or with an exchange site)."""
     element: str
     species: str
     kind: str = "aq"
 
 
 def logk_at_T(log_k, delta_h, analytic, tk: float) -> float:
-    """log K at temperature tk (K): analytical expression, otherwise van't Hoff."""
     if analytic:
         a = list(analytic) + [0.0] * (6 - len(analytic))
         if any(a):
@@ -209,7 +197,6 @@ class Database:
             json.dump(raw, f, indent=1)
 
     def subset(self, elements, phases=()) -> "Database":
-        """Database reduced to the requested elements."""
         keep_master = {e: m for e, m in self.master.items() if e in elements}
         masters = {m.species for m in keep_master.values()} | {"H2O", "H+", "e-"}
         db = Database(master=keep_master)
@@ -317,7 +304,6 @@ def _parse_phreeqc(path: str) -> Database:
 
 
 def _check_logk(db: "Database", path) -> None:
-    """Warns about reactions without a readable log K (misread lines)."""
     unreadable = [s.name for s in db.species.values()
              if not s.explicit_logk
              and len({k for k, v in s.stoich.items() if abs(v) > 1e-12}) > 1]
@@ -329,19 +315,16 @@ def _check_logk(db: "Database", path) -> None:
             f"check the log_k / analytic lines of the file.", stacklevel=3)
 
 
-# Debye-Huckel A and B at 25 C, values of PHREEQC 3.8.6 (DH_A, DH_B with phreeqc.dat)
 A25, B25 = 0.5100247894269, 0.328490633992
 
 
 def water_density(tk: float) -> float:
-    """Density of water (g/cm3), Kell correlation."""
     t = tk - 273.15
     return (1.0 - (t - 3.9863) ** 2 * (t + 288.9414)
             / (508929.2 * (t + 68.12963)))
 
 
 def water_permittivity(tk: float) -> float:
-    """Relative permittivity of water."""
     return 2727.586 + 0.6224107 * tk - 466.9151 * math.log(tk) - 52000.87 / tk
 
 
@@ -356,7 +339,6 @@ _A0, _B0 = _raw_AB(298.15)
 
 
 def dh_constants(tk: float = 298.15) -> tuple[float, float]:
-    """Debye-Huckel A and B constants at temperature tk (K)."""
     a, b = _raw_AB(tk)
     return a * A25 / _A0, b * B25 / _B0
 
@@ -367,12 +349,11 @@ def ionic_strength(conc: np.ndarray, z: np.ndarray) -> float:
 
 def log_gamma(I: float, z: np.ndarray, dh_a: np.ndarray, dh_b: np.ndarray,
               tk: float = 298.15) -> np.ndarray:
-    """log10 activity coefficients, vectorised over species (and nodes when I is an array)."""
+
     return _log_gamma_terms(I, _log_gamma_constants(z, dh_a, dh_b, tk))
 
 
 def _log_gamma_constants(z, dh_a, dh_b, tk):
-    """Terms of log_gamma independent of I (computed once per system)."""
     A, B = dh_constants(tk)
     has_dh = ~np.isnan(dh_a)
     a = np.where(has_dh, np.nan_to_num(dh_a), 0.0)
@@ -401,7 +382,6 @@ def _log_gamma_terms(I, constants):
 
 
 def water_activity(molalities: np.ndarray) -> float:
-    """Water activity (PHREEQC osmotic approximation), bounded below."""
     return max(1.0 - 0.017 * float(np.add.reduce(molalities, axis=None)), 1e-3)
 
 
@@ -411,7 +391,7 @@ SQ2 = math.sqrt(2.0)
 
 def pr_fugacity(y: np.ndarray, P: float, tk: float, tc: np.ndarray,
                 pc: np.ndarray, omega: np.ndarray) -> tuple[np.ndarray, float]:
-    """Peng-Robinson log10 fugacity coefficients and compressibility factor."""
+
     n = len(y)
     if n == 0 or P <= 0:
         return np.zeros(n), 1.0
@@ -449,8 +429,8 @@ class ChemicalSystem:
     def __init__(self, db: Database, elements, minerals=(), gases=(),
                  exchanger=None, surfaces=None, temperature: float = 298.15,
                  pe: float = 4.0, redox: bool = False):
-        """System of `elements` with minerals, gases, exchanger and surfaces; element 'E' makes e- a component.
-        temperature in K."""
+
+
         self.db = db
         self.tk = float(temperature)
         self.pe = pe
@@ -560,7 +540,6 @@ class ChemicalSystem:
         self.logk_gas = np.array(glogk, dtype=float)
 
     def phase_data(self, name: str):
-        """Stoichiometric vector (dissolution) and effective log K of a phase."""
         ph = self.db.phases[name]
         allowed = set(self.components) | set(self.free)
         stoich, lk = {}, ph.logk(self.tk)
@@ -577,7 +556,6 @@ class ChemicalSystem:
         return vec, vfree, lk
 
     def _expand(self, name: str):
-        """Species `name` on the master species -> (stoichiometry, cumulated log K) or None."""
         if name in self._memo:
             return self._memo[name]
         if name in self.components or name in self.free:
@@ -632,7 +610,6 @@ class ConvergenceError(RuntimeError):
 
 @dataclass
 class Timings:
-    """Breakdown of the computation time of one solve (seconds)."""
     total: float = 0.0
     setup: float = 0.0
     assembly: float = 0.0
@@ -646,7 +623,6 @@ class Timings:
 
     @property
     def numeric(self) -> float:
-        """Pure computation time: assembly + linear algebra + activities."""
         return self.assembly + self.linalg + self.activity
 
     def __str__(self) -> str:
@@ -701,7 +677,6 @@ class Result:
                 zip(s.species, self.c, s.is_exch | s.is_surf) if ok and cc > threshold}
 
     def total(self, element: str) -> float:
-        """Dissolved total of a component (mol/kgw), sorption excluded."""
         s = self.system
         j = s.index[s.db.master[element].species if element in s.db.master else element]
         return float(np.sum(s.nu[s.is_aq, j] * self.c[s.is_aq]))
@@ -711,14 +686,12 @@ class Result:
         return float(self.c[i] * 10.0 ** self.lg[i])
 
     def si(self, phase: str) -> float:
-        """Saturation index log10(IAP/K). For a gas, it is log10 P."""
         s = self.system
         vec, vfree, lk = s.phase_data(phase)
         la_free = np.array([np.log10(self.a_h2o), -s.pe])
         return float(np.dot(vec, self.u) + np.dot(vfree, la_free) - lk)
 
     def charge_balance(self) -> float:
-        """Charge imbalance of the solution alone (mol/kgw)."""
         s = self.system
         return float(np.sum(s.z[s.is_aq] * self.c[s.is_aq]))
 
@@ -729,7 +702,7 @@ class Speciation:
                  max_newton: int = 200, max_outer: int = 60,
                  max_step: float = 1.0, timing: bool = True, eos: str = "pr",
                  inner_gamma: bool = True):
-        """Solver tolerances: mass balances (tol), saturation indices (tol_si), accepted stall (tol_stall)."""
+
         self.s = system
         self.tol = tol
         self.tol_si = tol_si
@@ -757,7 +730,7 @@ class Speciation:
               pH0: float | None = None, pe0: float | None = None,
               water: float | None = None,
               water_mass0: float | None = None) -> Result:
-        """Equilibrium of `totals` (mol/kgw, moles with `water`) with pH, exchange, surfaces, minerals, gases, warm start."""
+
         if water is not None:
             return self._solve_water(
                 totals, water, water_mass0, minerals,
@@ -932,7 +905,7 @@ class Speciation:
 
     def _solve_water(self, totals, water, water_mass0, minerals, options,
                      tol: float = 1e-12, max_iter: int = 50) -> Result:
-        """Water balance: fixed point on the water mass around solve."""
+
         s = self.s
         if len(s.gases):
             raise ValueError("water balance not available with gases")
@@ -975,7 +948,7 @@ class Speciation:
     def _outer_loop(self, u, n_act, active, n_fug, n_tot, bubble_on, T, uidx,
                     eqidx, charge_row, ib, if_, target, mode, gas_volume,
                     gas_pressure, cec, step_max, tm, start=None):
-        """Fixed point on the activities, wrapping the active set and Newton."""
+
         s = self.s
         lphi, Zgas = np.zeros(len(s.gases)), 1.0
         it_total, err = 0, 0.0
@@ -1048,7 +1021,6 @@ class Speciation:
                 a_h2o, I, it_total, err)
 
     def _pressures(self, u, a_h2o, idx, lphi=None) -> np.ndarray:
-        """Partial pressures (atm) of the gases `idx`."""
         s = self.s
         if not len(idx):
             return np.zeros(0)
@@ -1062,7 +1034,7 @@ class Speciation:
 
     def _update_eos(self, u, a_h2o, ib, if_, target, mode, n_tot, gas_volume,
                     lphi, Z):
-        """Updates the fugacity coefficients (outer loop)."""
+
         s = self.s
         if self.eos != "pr" or not len(s.gases):
             return lphi, Z
@@ -1084,7 +1056,6 @@ class Speciation:
         return new, Z
 
     def _gamma_terms(self):
-        """Constant terms of the activity coefficients (aqueous species, exchange species), computed once."""
         s = self.s
         if self._gamma_constants is None:
             self._gamma_constants = (
@@ -1093,7 +1064,6 @@ class Speciation:
         return self._gamma_constants
 
     def _log_gamma(self, I, aq, cec) -> np.ndarray:
-        """log10 activity coefficients of all species (aqueous, exchange, surface)."""
         s = self.s
         self._gamma_terms()
         lg = _log_gamma_terms(I, self._gamma_constants[0])
@@ -1108,7 +1078,7 @@ class Speciation:
 
     def _revise_guess(self, u, lg, a_h2o, T_eff, rows, max_pass: int = 60,
                       marge: float = 20.0):
-        """Diagonal log-Newton preconditioning of the unknowns."""
+
         s = self.s
         nu2 = self._nu2
         for _ in range(max_pass):
@@ -1140,16 +1110,13 @@ class Speciation:
 
     @staticmethod
     def _rows(M, X):
-        """M @ x for every row x of X, rounded exactly as one M @ x per row (rows made contiguous like 1-D vectors)."""
         return np.matmul(M, np.ascontiguousarray(X)[..., None])[..., 0]
 
     @staticmethod
     def _dots(X, v):
-        """np.dot(x, v) for every row x of X, rounded exactly as one dot per row (rows made contiguous)."""
         return np.matmul(np.ascontiguousarray(X)[:, None, :], v)[:, 0]
 
     def _concentrations_block(self, U, LG, A):
-        """_concentrations of every row of U, LG, A."""
         s = self.s
         la_free = np.empty((len(A), 2))
         la_free[:, 0] = np.log10(A)
@@ -1160,7 +1127,6 @@ class Speciation:
         return 10.0 ** lc
 
     def _activities_block(self, C, lg_x):
-        """Ionic strength, log10 activity coefficients and water activity of every row (lg_x: exchange offsets)."""
         s = self.s
         aq = C * s.is_aq
         I = 0.5 * self._dots(aq, self._z2)
@@ -1172,7 +1138,6 @@ class Speciation:
         return I, lg, a_h2o
 
     def _revise_block(self, U, LG, A, T, rows, max_pass: int = 60, marge: float = 20.0):
-        """_revise_guess of every row."""
         s = self.s
         U = U.copy()
         rows = np.asarray(rows, dtype=int)
@@ -1197,8 +1162,6 @@ class Speciation:
         return U
 
     def _newton_block(self, U, LG, A, NA, T, lg_x, charge_row, step_max, act=()):
-        """_newton of every row, all with the active minerals `act` (no gas nor imposed pH)
-        -> (u, lg, a_h2o, n_min, iterations, error, converged)."""
         s = self.s
         n, nc = U.shape
         act = list(act)
@@ -1312,7 +1275,6 @@ class Speciation:
         return U, LG, A, NA, iterations, error, converged
 
     def _update_active(self, active, n_act, si, tries):
-        """Active set step of _outer_loop for one row (active, n_act, tries changed in place) -> whether it changed."""
         neg = [i for i in active if n_act[i] < 0.0]
         if neg:
             worst = min(neg, key=lambda i: n_act[i])
@@ -1329,7 +1291,6 @@ class Speciation:
         return False
 
     def _saturation_block(self, U, A):
-        """Saturation indices of the minerals for every row."""
         s = self.s
         la_free = np.empty((len(A), 2))
         la_free[:, 0] = np.log10(A)
@@ -1337,8 +1298,6 @@ class Speciation:
         return self._rows(s.nu_min, U) + self._rows(s.nu_min_free, la_free) - s.logk_min
 
     def _outer_block(self, U, lg0, a0, NA, active, T, lg_x, charge_row, step_max):
-        """_outer_loop of every row from its warm start (lg0, a0), active minerals in `active` (lists changed in place)
-        -> (u, lg, a_h2o, I, n_min, iterations, error, converged)."""
         n = len(U)
         U, NA = U.copy(), NA.copy()
         I, LG, A = self._activities_block(self._concentrations_block(U, lg0, a0), lg_x)
@@ -1389,8 +1348,6 @@ class Speciation:
         return U, LG, A, I, NA, iterations, error, converged
 
     def _attempt_block(self, T, cec, u0, lg0, a0, N0, charge_row):
-        """First attempt of solve() (step max_step) of every row, minerals n0 = rows of N0
-        -> (u, lg, a_h2o, I, n_min, iterations, error, converged, c, active)."""
         s = self.s
         lg_x = np.log10(self._nu_x_floor[None, :] / cec[:, None]) if s.exchanger else None
         active = [[i for i in range(len(s.minerals)) if N0[k, i] > 0] for k in range(len(N0))]
@@ -1399,7 +1356,6 @@ class Speciation:
         return U, LG, A, I, NA, iterations, error, converged, self._concentrations_block(U, LG, A), active
 
     def _charge_warning(self, T, u, charge_balance):
-        """Whether solve() would warn about the charge imbalance of the totals (the node then goes through solve())."""
         if not charge_balance:
             return False
         q = float(np.dot(self.s.z_components, T))
@@ -1407,7 +1363,6 @@ class Speciation:
         return (pH < 2.5 or pH > 11.5) and abs(q) > 1e-3 * float(np.max(np.abs(T)))
 
     def _blocked(self, u, a_h2o, active):
-        """Whether solve() would warn about supersaturated minerals left out of the active set."""
         s = self.s
         if not len(s.minerals):
             return False
@@ -1416,7 +1371,6 @@ class Speciation:
         return any(i not in active and si[i] > 1e-6 for i in range(len(s.minerals)))
 
     def _block_result(self, u, c, lg, I, a_h2o, n_min, iterations, error, newton, water_mass=1.0):
-        """Result of one row of a block, as solve() builds it without gas."""
         s = self.s
         return Result(system=s, u=u.copy(), c=c.copy(), lg=lg.copy(),
                       n_min={m: float(n_min[i]) for i, m in enumerate(s.minerals)}, n_gas={}, p_gas={},
@@ -1425,9 +1379,8 @@ class Speciation:
 
     def solve_many(self, totals: list, cec, u0, lg0, a_h2o0, minerals: list | None = None,
                    charge_balance: bool = True, water=None, water_mass0=None) -> list:
-        """solve() of many nodes at once, each from its warm start (rows of u0, lg0, a_h2o0), without gas, imposed pH
-        nor surface -> list of Result (same values as solve), None for a node that must go through solve() (invalid
-        input, not converged at the first attempt, warning to emit)."""
+
+
         s = self.s
         n = len(totals)
         results = [None] * n
@@ -1522,7 +1475,7 @@ class Speciation:
     def _newton(self, u, n_act, active, n_fug, n_tot, lg, a_h2o, T, uidx, eqidx,
                 charge_row, ib, if_, target, mode, gas_volume, gas_pressure,
                 bubble_on, lphi, Zgas, cec, step_max, tm):
-        """Damped Newton with frozen activity coefficients and active set."""
+
         s = self.s
         act = np.array(active, dtype=int)
         nu_a = s.nu_min[act] if len(act) else np.zeros((0, s.nc))
@@ -1712,7 +1665,7 @@ class Speciation:
 def diagnose(system: ChemicalSystem, totals: dict, cec: float = 0.0,
              sites: dict | None = None, minerals: dict | None = None,
              pH: float | None = None) -> None:
-    """Prints a full report of a case (changes nothing)."""
+
     s = system
     print(f"nativespeciation {__version__}   file {__file__}")
     print(f"database : {len(s.db.master)} master species, {len(s.db.species)} "

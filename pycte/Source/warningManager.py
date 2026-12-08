@@ -1,5 +1,4 @@
-"""Warnings of a run -> warning.log (UTF-8): warn, info, block, abort; submit() relays worker warnings."""
-
+"""Warnings of a run -> warning.log: warn, info, block, abort; submit() relays worker warnings."""
 import os
 import threading
 import traceback
@@ -13,10 +12,10 @@ except ImportError:
 LOG_NAME = "warning.log"
 
 _lock = threading.Lock()
-_pending = []           # messages not yet written to warning.log
-_started = False        # warning.log created for the current run
-_console = True         # console display (off in the workers: the main process displays)
-_saved = None           # filters and display of Python warnings before begin(), restored by end()
+_pending = []
+_started = False
+_console = True
+_saved = None
 
 
 def _indented(message):
@@ -24,7 +23,6 @@ def _indented(message):
 
 
 def warn(message):
-    """Displays `message` and adds it to warning.log."""
     message = str(message).rstrip()
     with _lock:
         _pending.append((_indented(message), 1, message))
@@ -33,13 +31,11 @@ def warn(message):
 
 
 def info(message):
-    """Adds `message` to warning.log, not displayed nor counted."""
     with _lock:
         _pending.append((_indented(str(message).rstrip()), 0, None))
 
 
 def block(text, count=0):
-    """Adds a solver report as it is, counted as `count` warnings."""
     text = str(text)
     with _lock:
         _pending.append((text if text.endswith("\n") else text + "\n", int(count), None))
@@ -50,7 +46,6 @@ def _fromPython(message, category, filename, lineno, file=None, line=None):
 
 
 def begin(console=True):
-    """Run start: forgets previous warnings and captures Python warnings."""
     global _started, _console, _saved
     with _lock:
         _pending.clear()
@@ -76,26 +71,22 @@ def _write(mode, header, centralDict):
 
 
 def appendOutsideRun(text):
-    """Appends `text` to warning.log outside a run."""
     with open(LOG_NAME, "a", encoding="utf-8") as log:
         log.write(text if text.endswith("\n") else text + "\n")
 
 
 def start(header, centralDict=None):
-    """Creates warning.log: `header`, then the pending warnings."""
     global _started
     _started = True
     _write("w", header, centralDict)
 
 
 def flush(centralDict=None):
-    """Writes the pending warnings (after start())."""
     if _started:
         _write("a", "", centralDict)
 
 
 def abort(error):
-    """Writes a fatal error and its traceback to warning.log."""
     text = "".join(traceback.format_exception(error)).rstrip()
     block(f"pycte : run aborted : {type(error).__name__} : {error}\n    " + text.replace("\n", "\n    ") + "\n\n", 1)
     if not _started:
@@ -103,7 +94,6 @@ def abort(error):
 
 
 def end():
-    """Run end: writes the pending warnings and restores the Python warning filters."""
     global _saved
     flush()
     if _saved is not None:
@@ -112,7 +102,6 @@ def end():
 
 
 def _inWorker(fn, args, kwargs):
-    """Runs fn in a worker -> (result, warnings emitted)."""
     begin(console=False)
     try:
         result = fn(*args, **kwargs)
@@ -122,16 +111,13 @@ def _inWorker(fn, args, kwargs):
 
 
 def _serve(connection):
-    """Worker process of a _Worker: runs the tasks (fn, args, kwargs) received on its pipe, one at a time, and sends
-    back (True, result) or (False, error with its traceback, as ProcessPoolExecutor does), until None or the end of the
-    pipe."""
     from concurrent.futures.process import _ExceptionWithTraceback
     while True:
         try:
             task = connection.recv()
         except (EOFError, OSError):
             return
-        except BaseException as error:              # task that cannot be unpickled here: its error is the reply
+        except BaseException as error:
             connection.send((False, _ExceptionWithTraceback(error, error.__traceback__)))
             continue
         if task is None:
@@ -143,15 +129,12 @@ def _serve(connection):
             reply = (False, _ExceptionWithTraceback(error, error.__traceback__))
         try:
             connection.send(reply)
-        except Exception as error:                  # reply that cannot be pickled
+        except Exception as error:
             problem = RuntimeError(f"pycte : the reply of a worker process could not be sent back : {error!r}")
             connection.send((False, _ExceptionWithTraceback(problem, error.__traceback__)))
 
 
 class _Reply(Future):
-    """Future of a task sent to a _Worker: result() and exception() read the replies of the worker (in the order of
-    its tasks) until this one has come, in the thread that waits for it."""
-
     def __init__(self, worker):
         super().__init__()
         self._worker = worker
@@ -166,12 +149,6 @@ class _Reply(Future):
 
 
 class _Worker:
-    """One worker process kept between steps, joined by a pipe: its tasks run one at a time, in the order sent (as in
-    a ProcessPoolExecutor(max_workers=1), which it replaces). The reply comes back on the pipe to the thread that waits
-    for it, without the threads and queues of a pool: ~0.5 ms less per task here (0.07 instead of 0.6 ms for the
-    round trip of two processes). A process that stops: BrokenProcessPool for its tasks, and _broken (new process at
-    the next pinnedExecutors / executor)."""
-
     def __init__(self):
         import collections
         import multiprocessing
@@ -180,7 +157,7 @@ class _Worker:
         self._process.start()
         child.close()
         self._connection = parent
-        self._waiting = collections.deque()         # replies to come, in the order of the tasks
+        self._waiting = collections.deque()
         self._broken = False
 
     def _stopped(self):
@@ -202,7 +179,7 @@ class _Worker:
             self._waiting.append(reply)
             self._stopped()
             return reply
-        except Exception as error:                  # arguments that cannot be pickled: nothing was sent
+        except Exception as error:
             reply.set_exception(error)
             return reply
         self._waiting.append(reply)
@@ -219,7 +196,7 @@ class _Worker:
             except (EOFError, OSError):
                 self._stopped()
                 break
-            except Exception as error:              # reply that cannot be unpickled
+            except Exception as error:
                 self._waiting.popleft()
                 first.set_exception(error)
                 continue
@@ -244,9 +221,6 @@ class _Worker:
 
 
 class _Pool:
-    """`workers` _Worker kept between steps; a task goes to the worker with the fewest tasks waiting (the first one
-    on a tie): the tasks of a call, sent at once, run one per process."""
-
     def __init__(self, workers):
         self._workers = [_Worker() for _ in range(workers)]
 
@@ -264,8 +238,6 @@ class _Pool:
 
 
 class _Driver:
-    """wait() of the _Reply returned by submit: reads the reply of the task it relays (inner)."""
-
     def __init__(self, inner):
         self._inner = inner
 
@@ -278,7 +250,6 @@ _executors = {}
 
 
 def executor(workers):
-    """Pool of `workers` processes, kept between steps."""
     pool = _executors.get(workers)
     if pool is None or getattr(pool, '_broken', False):
         if pool is not None:
@@ -291,9 +262,6 @@ _pinned = {}
 
 
 def pinnedExecutors(workers, group=None):
-    """`workers` single-process executors kept between steps: task k always runs in process k (state kept per block).
-    group: a solver with processes of its own (xGEMS), apart from those of PhreeqC (which keep their IPhreeqc
-    instance)."""
     key = workers if group is None else (group, workers)
     pools = _pinned.get(key)
     if pools is None or any(getattr(pool, '_broken', False) for pool in pools):
@@ -308,14 +276,12 @@ def _ready():
 
 
 def warm(workers, pinned=False, group=None):
-    """Starts the processes of executor(workers) (or pinnedExecutors(workers, group)) without waiting for them."""
     pools = pinnedExecutors(workers, group) if pinned else [executor(workers)] * workers
     for pool in pools:
         pool.submit(_ready)
 
 
 def shutdown():
-    """Stops the pools of executor() and pinnedExecutors()."""
     while _executors:
         _executors.popitem()[1].shutdown(wait=True, cancel_futures=True)
     while _pinned:
@@ -324,9 +290,8 @@ def shutdown():
 
 
 def submit(executor, fn, *args, **kwargs):
-    """executor.submit, relaying the worker warnings to warning.log."""
     inner = executor.submit(_inWorker, fn, args, kwargs)
-    # completed by relay below when the reply of the worker is read: outer.result() reads it (inner.exception())
+
     outer = _Reply(_Driver(inner)) if isinstance(inner, _Reply) else Future()
 
     def relay(done):

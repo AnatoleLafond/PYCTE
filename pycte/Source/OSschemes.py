@@ -1,7 +1,4 @@
-"""Operator-splitting schemes: one transport / speciation coupling step from t - dt to t.
-
-Schemes: SNIA, Strang, Alternative, Additive, Symmetrical, Iterative (SIA, fixed point on the reacted amount) and
-OSdefined (user list of (fraction of dt, solver) calls). A new scheme is registered in SCHEMES."""
+"""Operator-splitting schemes: one transport / speciation coupling step from t - dt to t."""
 import copy
 import difflib
 from fractions import Fraction
@@ -26,7 +23,7 @@ def _call(centralDict, launcher, dtStep, tTransportStart=None):
     if tTransportStart is not None:
         centralDict['tTransportStart'] = tTransportStart
     result = launcher(centralDict)
-    if result is not centralDict:               # the solvers give centralDict back: updating it with itself is no-op
+    if result is not centralDict:
         centralDict.update(result)
 
 
@@ -34,14 +31,10 @@ def _isAccumulator(key):
     return key in _ACCUMULATOR_KEYS or (isinstance(key, str) and key.endswith(_ACCUMULATOR_SUFFIXES))
 
 
-# keys only read during a run (the time steps, the output steps): kept in a snapshot as they are instead of a deep
-# copy (22 ms per copy of dtpycte at 100 000 steps, several times per step with Additive, Symmetrical and Iterative)
 _READ_ONLY = frozenset({'dtpycte', 'output'})
 
 
 def _copied(value):
-    """copy.deepcopy(value); a DataFrame keeps the columns Index object of value (the same labels: the positions kept
-    for that Index by frames.indexer stay valid)."""
     copied = copy.deepcopy(value)
     if isinstance(value, pd.DataFrame) and isinstance(copied, pd.DataFrame):
         copied.columns = value.columns
@@ -49,8 +42,6 @@ def _copied(value):
 
 
 def _snapshot(centralDict, skip=()):
-    """Deep copy of centralDict: accumulators and values that cannot be copied left out, read-only keys as they are.
-    skip: keys left out (commMtrx of a state that is only blended: _combineStates never reads it)."""
     state = {}
     for key, value in centralDict.items():
         if _isAccumulator(key) or key in skip:
@@ -66,9 +57,6 @@ def _snapshot(centralDict, skip=()):
 
 
 def _restore(centralDict, state, handOver=False):
-    """centralDict back to `state` (a copy of each value). handOver: the values of state themselves, when state is not
-    used again (True), or not again for these values (a function of the value): the same objects as their copy would be
-    (a copy of a copy has the same values and layout), without copying them again."""
     for key in [k for k in centralDict if k not in state and not _isAccumulator(k)]:
         try:
             copy.deepcopy(centralDict[key])
@@ -83,8 +71,6 @@ def _restore(centralDict, state, handOver=False):
 
 
 def _blendRead(value):
-    """Whether _blend reads the content of a value of the first state (dicts and float arrays), and not only its type:
-    such a value of a state restored and blended later is copied, the others handed over (_restore)."""
     return isinstance(value, (dict, np.ndarray))
 
 
@@ -201,13 +187,13 @@ def additive(centralDict, transport, speciation, t, dt):
     species = centralDict['coupledVariables']
     initial = _snapshot(centralDict)
     grid = centralDict['commMtrx']
-    # frames.columnsOf: commMtrx[species] built from its array (same frame), copied as before
+
     ic = frames.columnsOf(grid, species).copy()
     _call(centralDict, speciation, dt)
     spc = frames.columnsOf(centralDict['commMtrx'], species).copy()
-    # states only blended (_combineStates): commMtrx left out, never read there
+
     stateS = _snapshot(centralDict, skip=('commMtrx',))
-    # initial is blended below: what _blend reads of it is copied, the rest handed over
+
     _restore(centralDict, initial, handOver=lambda value: not _blendRead(value))
     _call(centralDict, transport, dt, t - dt)
     _combineStates(centralDict, [initial, stateS, _snapshot(centralDict, skip=('commMtrx',))], [-1.0, 1.0, 1.0])
@@ -225,9 +211,9 @@ def symmetrical(centralDict, transport, speciation, t, dt):
     _call(centralDict, transport, dt, t - dt)
     _call(centralDict, speciation, dt)
     branch1 = frames.columnsOf(centralDict['commMtrx'], species).copy()
-    state1 = _snapshot(centralDict, skip=('commMtrx',))        # only blended: commMtrx never read there
+    state1 = _snapshot(centralDict, skip=('commMtrx',))
     display.stepPrint('\\')
-    _restore(centralDict, initial, handOver=True)               # initial is not used again
+    _restore(centralDict, initial, handOver=True)
     _call(centralDict, speciation, dt)
     _call(centralDict, transport, dt, t - dt)
     _combineStates(centralDict, [state1, _snapshot(centralDict, skip=('commMtrx',))], [0.5, 0.5])
@@ -235,9 +221,6 @@ def symmetrical(centralDict, transport, speciation, t, dt):
 
 
 def defined(centralDict, transport, speciation, t, dt, launchers=None):
-    """OSdefined: the calls of centralDict['OSdefined'], [(role, fraction of dt, instance)]; launchers: {instance:
-    launcher} (solverInstances), otherwise the transport / speciation launcher of the role. Each transport instance
-    has its own time: a call starts where its previous call of the step ended."""
     timeColumn = 'time' in centralDict['crossDependencies']['names']
     transportDone = {}
     for item in centralDict['OSdefined']:
@@ -328,7 +311,7 @@ def iterative(centralDict, transport, speciation, t, dt):
     nonFinite = {'transport': {}, 'chemistry': {}}
     for k in range(1, maxIter + 1):
         if k > 1:
-            _restore(centralDict, initial, handOver=k == maxIter)    # last iteration: initial not used again
+            _restore(centralDict, initial, handOver=k == maxIter)
         source = (U if mode == 'constant' else np.maximum(U, 0.0)) / dt
         with np.errstate(divide='ignore', invalid='ignore'):
             sink = np.where((U < 0) & (mode != 'constant'), np.minimum(-U / I0, sinkMax / dt), 0.0)
@@ -415,7 +398,7 @@ def iterative(centralDict, transport, speciation, t, dt):
                                 'clipped': clipped}
     centralDict['dtStep'] = dt
     _warningManager().info(
-        f"pycte : Iterative, time = {t}{centralDict['timeUnit']}, time step n°{centralDict['lStep'] + 1} : "
+        f"pycte : Iterative, time = {t}{centralDict['timeUnit']}, time step #{centralDict['lStep'] + 1} : "
         f"{len(errors)} iteration(s), {'converged' if converged else 'not converged'} "
         "(|C_chem - C_transport| / (iterTol.(|C| + max|C|) + iterAtol), converged when <= 1)"
         + "".join(f"\niteration {i} : {e:.3g}" for i, e in enumerate(errors, 1)))
@@ -493,9 +476,6 @@ def _pair(item):
 
 
 def _module(name, chemMap, trsptMap, labels=None, lenient=False):
-    """Name of a call -> (role, name): an instance of solverInstances (labels {name: role}), a role ('transport',
-    'speciation': name None) or a solver (canonical name). lenient: an unknown name is kept (role None), it may be
-    an instance declared by solverInstances (checked at run start)."""
     key = name.lower()
     for label, role in (labels or {}).items():
         if label == name:
@@ -522,8 +502,6 @@ def _module(name, chemMap, trsptMap, labels=None, lenient=False):
 
 
 def parseDefined(value, chemMap, trsptMap, labels=None, lenient=False):
-    """OSdefined -> [(role, fraction, name), ...]; role: 'transport' or 'speciation' (None: unknown name, lenient);
-    name: instance of solverInstances (labels {name: role}), solver, or None for a role."""
     if isinstance(value, dict):
         raise ValueError("OSdefined must be a list, not a dict : a dict cannot hold the same key twice "
                          f"({{0.5: 'comsol', 1: 'phreeqc', 0.5: 'comsol'}} loses a call) ; write {_SYNTAX}")
@@ -542,8 +520,6 @@ def parseDefined(value, chemMap, trsptMap, labels=None, lenient=False):
 
 
 def bind(sequence, instances):
-    """[(role, fraction, name)] -> [(role, fraction, instance label)]: a role or a solver designates its only
-    instance; with several instances, each one is called by its name. instances: [(label, role, solver)]."""
     roleOf = {label: role for label, role, _ in instances}
     bound = []
     for role, fraction, name in sequence:
@@ -564,8 +540,6 @@ def bind(sequence, instances):
 
 
 def resolveModules(sequence, chem, trspt, declared=()):
-    """(chemistryModule, transportModule) completed with the solvers named in OSdefined; declared: roles given by
-    solverInstances (their solvers are its instances, not chemistryModule / transportModule)."""
     resolved = []
     for role, declaredModule, keyword in (('speciation', chem, 'chemistryModule'), ('transport', trspt, 'transportModule')):
         if role in declared:
@@ -582,15 +556,12 @@ def resolveModules(sequence, chem, trspt, declared=()):
 
 
 def describe(sequence, chem, trspt):
-    """Readable OSdefined sequence, e.g. 'COMSOL(0.5) -> PhreeqC(1) -> COMSOL(0.5)' (instance names when bound)."""
     names = {'transport': trspt, 'speciation': chem}
     return ' -> '.join(f"{(item[2] if len(item) > 2 and item[2] else names[item[0]])}({item[1]:g})"
                        for item in sequence)
 
 
 def checkFractions(sequence, chem, instances=None):
-    """Warnings if the sum of the fractions of a module differs from 1. instances [(label, role, solver)]: run with
-    several instances in a role, the sum of each instance."""
     messages = []
     if instances:
         for label, role, solver in instances:
@@ -608,8 +579,6 @@ def checkFractions(sequence, chem, instances=None):
 
 
 def step(centralDict, transport, speciation, t, dt, launchers=None):
-    """One coupling step with the scheme centralDict['couplingInfo'][0]; launchers {instance: launcher}: OSdefined
-    with solverInstances."""
     scheme = SCHEMES[centralDict['couplingInfo'][0]][0]
     if scheme is defined:
         defined(centralDict, transport, speciation, t, dt, launchers)

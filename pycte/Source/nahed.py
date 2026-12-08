@@ -1,26 +1,17 @@
-"""
-Coupling matrix of C. Nahed, J. de Lamare, Dynamic characterization of cross-physics coupling strengths, a methodology
-to coupling and reordering partitioned solvers for multiphysics applications, Computers and Structures 307 (2025)
-"""
+"""Coupling matrix of C. Nahed and J. de Lamare: strength of the cross-physics coupling at each step."""
 import numpy as np
 
-EPS = 1e-9                      # default eps of eq. 9 (absolute, 10^-9 as in eq. 38-40) ; setting 'nahedEpsilon'
-FILE = 'couplingMatrix.txt'     # one row per accepted step : t, h, then Phi_ij (i != j, signed)
+EPS = 1e-9
+FILE = 'couplingMatrix.txt'
 
 
 def blockPerturbations(rows, cols, vals, du, blockOf, k):
-    """Y[r, j] = sum over the columns c of block j of J[r, c].du[c] : partial perturbation of row r by block j (eq. 7).
-    J given by its entries (rows, cols, vals), duplicates summed."""
     n = len(du)
     w = np.asarray(vals, dtype=float) * du[cols]
     return np.bincount(rows * k + blockOf[cols], weights=w, minlength=n * k).reshape(n, k)
 
 
 def phiMatrix(Y, blockOf, k, eps=EPS):
-    """Averaged Phi_ij (eq. 9, 13, 38, 39) : mean over the rows r of block i of the signed nodal ratio
-    Y[r, j] / (Y[r, i] + eps), the perturbation of the row by block j relative to its perturbation by its own block i,
-    eps absolute. Signed : the absolute value is taken afterwards, on the mean (eq. 14). A nodal ratio whose
-    denominator is exactly zero is counted as 0."""
     own = Y[np.arange(len(blockOf)), blockOf]
     den = own + eps
     with np.errstate(divide='ignore', invalid='ignore'):
@@ -33,12 +24,6 @@ def phiMatrix(Y, blockOf, k, eps=EPS):
 
 
 def fdJacobian(residual, u, k, width=1, rel=1e-7):
-    """Jacobian of residual(u) by forward differences, for unknowns ranged node by node (u[l.k + b] : block b at node
-    l) and a residual whose row of node l depends only on the unknowns of the nodes l - width .. l + width. Columns of
-    the same block whose nodes are 2.width + 1 apart do not share any row : they are perturbed together ((2.width + 1).k
-    + 1 residual evaluations). Step : rel.max(|u_c|, 1e-3.max |u| of the block) ; for a block zero everywhere,
-    rel.(median of the max |u| of the other blocks), so that the change of the residual stays above its round-off.
-    Returns (rows, cols, vals), non-zero entries only."""
     u = np.asarray(u, dtype=float)
     n = len(u)
     if n % k:
@@ -77,10 +62,6 @@ def fdJacobian(residual, u, k, width=1, rel=1e-7):
 
 
 def checkJacobian(residual, u, du, rows, cols, vals, k, width=1):
-    """Verification (tests) of the Jacobian J (rows, cols, vals) given for the residual at u (unknowns ranged node by
-    node) : jac = largest difference with fdJacobian, row by row, relative to the largest entry of the row ; lin =
-    |R(u) - R(u - du) - J.du| / |R(u) - R(u - du)| (max norms, first order : small when du is small) ; phi = largest
-    difference between the coupling matrices of J and of fdJacobian."""
     from scipy.sparse import csr_matrix
     u, du = np.asarray(u, dtype=float), np.asarray(du, dtype=float)
     n = len(u)
@@ -102,7 +83,6 @@ def checkJacobian(residual, u, du, rows, cols, vals, k, width=1):
 
 
 def couplingMatrix(data, k, eps=EPS):
-    """Phi of one step from the solver data ('rows', 'cols', 'vals', 'du', 'blockOf'), None without increment."""
     du = np.asarray(data['du'], dtype=float)
     if data['vals'] is None or not np.any(du):
         return None
@@ -111,10 +91,6 @@ def couplingMatrix(data, k, eps=EPS):
 
 
 class CouplingMonitor:
-    """Coupling matrix of a Newton solver, step after step : initial(names) at the start of a transport call,
-    afterStep(data) after each accepted step. Phi : last matrix ; history : [(t, h, Phi), ...] of every step.
-    eps : eps of the denominators (eq. 9, 38-39), absolute, in the unit of the rows of J (mol/s)."""
-
     def __init__(self, path=FILE, eps=EPS):
         self.names, self.Phi, self.history, self.steps = None, None, [], 0
         self.path = path
@@ -133,8 +109,6 @@ class CouplingMonitor:
                     f.write('\t'.join(head) + '\n')
 
     def afterStep(self, data, t=None, h=None):
-        """data : 'rows', 'cols', 'vals' (Newton matrix entries), 'du' (increment of the step), 'blockOf' (block of
-        every unknown). Returns Phi of the step (None if no increment)."""
         self.steps += 1
         P = couplingMatrix(data, len(self.names), self.eps)
         if P is None:
@@ -150,7 +124,6 @@ class CouplingMonitor:
         return P
 
     def strongest(self):
-        """(|Phi_ij|, i name, j name) of the strongest coupling of the last matrix, None before the first one."""
         if self.Phi is None:
             return None
         A = np.abs(self.Phi)
@@ -164,8 +137,6 @@ class CouplingMonitor:
 
 
 def readCouplingMatrix(path=FILE):
-    """(names, t, h, Phi) from a couplingMatrix.txt : t, h (s) of every step, Phi[step, i, j] signed (diagonal 1).
-    A file holds a new header when the blocks change : the last block list is read, with all its steps."""
     sections, names, rows = [], None, []
     with open(path, encoding='utf-8') as f:
         for line in f:
@@ -197,18 +168,11 @@ def readCouplingMatrix(path=FILE):
 
 
 TIME_UNITS = {'s': 1.0, 'min': 60.0, 'h': 3600.0, 'd': 86400.0, 'y': 365.25 * 86400.0}
-# fixed categorical order (colour follows the perturbing block, the same in every panel)
+
 COLOURS = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#6250d6', '#e34948']
 
 
 def plotCouplingMatrix(path=FILE, out=None, timeUnit='s', blocks=None, logTime=False, ylim=None):
-    """|Phi_ij| against time from a couplingMatrix.txt : one panel per perturbed block i, one line per perturbing
-    block j (same colour in every panel ; a pair zero at every step is not drawn), log scale, dashed line |Phi| = 1
-    (weak below, strong above, eq. 14). timeUnit : 's', 'min', 'h', 'd' or 'y'. ylim : (min, max) of |Phi|, default
-    the 1st - 99th percentiles of the non-zero values (spikes of near-zero denominators cut).
-    blocks : names of the perturbed blocks to show (default all) ; with more than 8 perturbing blocks, the 8 strongest
-    (median of |Phi| over all steps and panels) get a colour, the others one grey line 'others (max)'.
-    out : figure file (png, pdf, svg...), else the figure is shown. Returns the matplotlib figure."""
     import matplotlib
     if out is not None:
         matplotlib.use('Agg', force=False)
@@ -222,7 +186,7 @@ def plotCouplingMatrix(path=FILE, out=None, timeUnit='s', blocks=None, logTime=F
     off[:, np.arange(k), np.arange(k)] = np.nan
     import warnings
     with warnings.catch_warnings():
-        warnings.simplefilter('ignore', RuntimeWarning)         # a pair zero at every step : all-NaN
+        warnings.simplefilter('ignore', RuntimeWarning)
         strength = np.nanmedian(np.where(off > 0, off, np.nan), axis=(0, 1))
     strength = np.nan_to_num(strength, nan=0.0)
     coloured = sorted(np.argsort(-strength, kind='stable')[:len(COLOURS)]) if k > len(COLOURS) else list(range(k))
@@ -231,8 +195,6 @@ def plotCouplingMatrix(path=FILE, out=None, timeUnit='s', blocks=None, logTime=F
     nRow = -(-len(shown) // nCol)
     fig, axes = plt.subplots(nRow, nCol, figsize=(4.2 * nCol, 3.0 * nRow), sharex=True, sharey=True, squeeze=False)
     if ylim is None:
-        # the spikes of the steps where J_ii.du_i + eps is close to 0 (eq. 13) would flatten everything else : the
-        # range is cut at the 1st and 99th percentiles of the non-zero |Phi_ij|
         positive = off[off > 0]
         lo, hi = (np.quantile(positive, 0.01), np.quantile(positive, 0.99)) if positive.size else (1e-3, 1e1)
         ylim = (min(lo, 0.1) / 3, max(hi, 10.0) * 3)
@@ -283,8 +245,6 @@ def plotCouplingMatrix(path=FILE, out=None, timeUnit='s', blocks=None, logTime=F
 
 
 def monitorFor(centralDict):
-    """Monitor kept in centralDict['nahedMonitor'] from one transport call to the next, None if 'nahed' is off. Its eps
-    is the setting 'nahedEpsilon' (EPS if not given)."""
     if not centralDict.get('nahed'):
         return None
     eps = centralDict.get('nahedEpsilon')

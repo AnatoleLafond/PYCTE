@@ -1,0 +1,329 @@
+//*********  Version: 17 November 2024 06:28  *******
+@NrDigits: 12  // number of decimal places in reaction coefficients. 
+ //@rewriteReactions:   //indicates that reactions are rewritten in terms of primary entities. 
+ //@include_molar_volume_parameters:   //include molar volume parameters from phreeqc database in species definitions. 
+
+//********* The database file(s) *******
+// This section lists the database files that are used by the interactive chemistry editor
+// The database file is not used during the calculations!
+// Syntax for local files:                   @database: minteq.txt
+// Syntax for files on the internet:         @database: www.meeussen.nl/orchestra/minteqv4.txt
+
+@database: minteq.v4.dat
+@database: adsorption.txt
+//********* End of the database file(s) *******
+
+
+//********* Extra text 0 *******
+
+@class: extra_text_0(){
+
+@Calc: (1,  "watervolume = porosity * totvolume * saturation")     // is total water volume per cell
+@Calc: (1,  "gasvolume   = porosity * (1-saturation)")             // is tot gas volume per liter water
+@Calc: (1,  "SL = ((1-porosity)*density) / (porosity*saturation)")
+
+
+//@writeExpandedText:
+}
+@extra_text_0()
+//********* End of extra text 0 *******
+
+
+//********* The variables *******
+@Var: CLAY_kgkg 0 // fraction clay of clay particle
+@Var: DFA_kgl 0 // concentration of DFA
+@Var: DHA_kgl 0 // concentration of DHA
+@Var: E.logact 1 // **
+@Var: Goethite_kgkg 0 // fraction goethite of goethite particle
+@Var: H+.logact 1 // **
+@Var: H.logact 1 // auto generated **
+@Var: H2O.logact 0 // 
+@Var: HFO_kgkg 0 // fraction hfo of hfo particle
+@GlobalVar: I .1 // 
+@Var: O.logact 0 // **
+@Var: SFA_kgkg 0 // fraction FA of FA particle
+@Var: SHA_kgkg 0 // fraction HA of HA particle
+@Var: SL 1 // 
+@Var: T 298.15 // 
+@Var: density 1 // 
+@Var: gasvolume 1 // gas filled volume (Liter gas/Liter pore solution
+@Var: pH -0.8450980400142568 // 
+@Var: pe -1.0791812460476249 // 
+@Var: porosity 1 // 
+@Var: saturation 1 // 
+@Var: totvolume 1 // 
+@Var: watervolume 1 // 
+//********* End of the variables *******
+
+
+//********* Extra text 1 *******
+@class: extra_text_1(){
+
+}
+@extra_text_1()
+//********* End of extra text 1 *******
+
+//********* The phases *******
+@phase(tot)
+@phase(kg)
+@phase(liter)
+@link_phase(liter, tot, "watervolume")
+@link_phase(liter, kg, "1/SL")
+@phase(solution)
+@link_phase(solution, liter, "1")
+@phase(diss)
+@link_phase(diss, solution, "1")
+@phase(colloid)
+@link_phase(colloid, solution, "1")
+@phase(DHA_part)
+@link_phase(DHA_part, colloid, "1")
+@phase(DFA_part)
+@link_phase(DFA_part, colloid, "1")
+@phase(solid)
+@link_phase(solid, liter, "1")
+@phase(min)
+@link_phase(min, solid, "1")
+@phase(ads)
+@link_phase(ads, solid, "1")
+@phase(CLAY_part_l)
+@link_phase(CLAY_part_l, ads, "1")
+@phase(CLAY_part)
+@link_phase(CLAY_part, CLAY_part_l, "CLAY_kgkg*SL")
+@phase(HFO_part_l)
+@link_phase(HFO_part_l, ads, "1")
+@phase(HFO_part)
+@link_phase(HFO_part, HFO_part_l, "HFO_kgkg*SL")
+@phase(Goethite_part_l)
+@link_phase(Goethite_part_l, ads, "1")
+@phase(Goethite_part)
+@link_phase(Goethite_part, Goethite_part_l, "Goethite_kgkg*SL")
+@phase(SHA_part_l)
+@link_phase(SHA_part_l, ads, "1")
+@phase(HA_part)
+@link_phase(HA_part, DHA_part, "DHA_kgl")
+@link_phase(HA_part, SHA_part_l, "SHA_kgkg*SL")
+@phase(SFA_part_l)
+@link_phase(SFA_part_l, ads, "1")
+@phase(FA_part)
+@link_phase(FA_part, DFA_part, "DFA_kgl")
+@link_phase(FA_part, SFA_part_l, "SFA_kgkg*SL")
+@phase(gas_l)
+@link_phase(gas_l, liter, "1")
+@phase(gas)
+@link_phase(gas, gas_l, "(gasvolume/22.4)")
+@end_of_gui_phases:
+//********* End of the phases *******
+
+//********* Extra text 2 *******
+@class: extra_text_2(){
+   @scan: objects2025.txt
+// ---- alignement PHREEQC : classes de objects2025.txt redefinies avec des tolerances serrees ----
+// (tol 1e-4 dans objects2025.txt : I, activite de l'eau, sites d'echange ; 1e-10 pour la charge ; 1e-13 bilans)
+   @Class: set_ion_activity_model(name)
+   {
+      @globalVar: logI -2
+      @Calc:(1, "I = 10^logI")
+      @Var: I.eq 0
+      @Calc: (3, "I.eq = (I /{I.calc})-1")
+      @<name>(0.1)
+      @solve: unknown:(name:, logI,  delta:, 1e-2, step: , .5,  iia:, true) equation:(name:, I.eq, tol:, 1e-13)
+   }
+   @Class: calculate_water_activity(){
+      @Var: H2O_activity_equation 0
+      @Calc:(5,"H2O_activity_equation = H2O.logact - log10(1 - 0.017 * min(20, sumAqIons))" )
+      @solve: unknown:(name:, H2O.logact,  delta:, 1e-3, type:, lin, step: , .1, reldelta:, 1e-3) equation:(name:, H2O_activity_equation, tol: , 1e-14 )
+   }
+   @class: surfsite(model, name, density, coef){
+      @Var: <model>_<name>.logk_unit 0
+      @Calc:(1, "<model>_<name>.logk_unit = 0")
+      @phase(<model>_<name>, <model>, <density>)
+      @entity(<model>_<name>, <model>_<name>, <coef>)
+      @solve: unknown:(name:, <model>_<name>.logact,  delta:, 1e-6, type:, lin, step: , .1, default:, -1) equation:(name:, <model>_<name>.<model>_<name>, tol: , 1e-14, default:, 1)
+   }
+   @Class: primary_entity(name, unknownvalue, phase, equationvalue){
+        @globalvar: <name>.logact <unknownvalue>
+        @globalvar: <name>.<phase> <equationvalue>
+        @solve: unknown:(name:, <name>.logact,  delta:, 1e-6, type:, lin, step: , 1, default:, <unknownvalue>) equation:(name:, <name>.<phase>, tol: , 1e-16, default:, <equationvalue>) )
+   }
+   @class: calculate_rho_sat(){
+      @Var: DH_A 0.5100247894269
+      @Var: DH_B 32849063.3992
+      @Calc:(1, "DH_A = 0.5100247894269")
+      @Calc:(1, "DH_B = 32849063.3992")
+   }
+   @Class: balance_charge(unknown)
+   {
+      @GlobalVar: chargebalance 0
+      @Calc: (1, "chargebalance = 0")
+      @solve: unknown:(name:, <unknown>,  delta:, 1e-6, type:, lin, step: , .1,iia:, true) equation:(name:, chargebalance, tol: , 1e-16, default:, 0)
+   }
+}
+@extra_text_2()
+//********* End of extra text 2 *******
+
+@globalvar: I .1
+@davies()
+@calculate_water_activity()
+
+//********* The primary entities *******
+
+@entity(Ca, tot, 0)
+@primary_entity(Ca, -9.0, tot, 1.0E-9)
+@entity(Cl, tot, 0)
+@primary_entity(Cl, -9.0, tot, 1.0E-9)
+@Global: pe
+@Calc:(1, "E.logact = -pe")
+@entity(E, tot, 0)
+@primary_entity(E, pe, 12.5)     // pe impose 12.5 = Fix_pe -12.5 O2 de ref.pqi
+@Global: pH
+@Calc:(1, "H.logact = -pH")
+@entity(H, tot, 0)
+@primary_entity(H, pH, 7.0)
+@entity(K, tot, 0)
+@primary_entity(K, -9.0, tot, 1.0E-9)
+@entity(N, tot, 0)
+@primary_entity(N, -9.0, tot, 1.0E-9)
+@entity(Na, tot, 0)
+@primary_entity(Na, -3.0)     // Na libre : ajuste par @balance_charge (tampon NaOH)
+@Global: H2O.logact
+@Calc:(1, "O.logact = H2O.logact")
+@entity(O, tot, 0)
+@primary_entity(O, H2O.logact, -0.0)
+// pH impose (H) et electroneutralite par Na = Fix_H+ -7 NaOH de ref.pqi
+@balance_charge(Na.logact)
+//****************************************
+//******************************
+
+//********* Extra text 2a **************
+@class: extra_text_2a(){
+}
+@extra_text_2a()
+//********* End of extra text 2a *******
+
+//********* The entities *******
+// especes de phreeqc.dat pour Ca, Cl, K, N, Na, H, O, e- : log K a 25 C (expressions analytiques evaluees
+// comme PHREEQC), parametres -gamma a b ; generees par make_chem.py
+// especes maitresses (chaine entite -> espece d'origine, inchangee)
+@species(Ca+2, 2, 5.0, 0.165)
+@logKreaction(Ca+2, 0, 1.0, Ca)
+@entity(N[+5], tot, 0)
+@logKreaction(N[+5], 0, 1.0, N)
+@species(NO3-, -1, 3.0, 0.0)
+@logKreaction(NO3-, 0, 1.0, N[+5])
+@entity(H[+1], tot, 0)
+@logKreaction(H[+1], 0.0, 1.0, H)
+@species(H+, 1, 9.0, 0.0)
+@logKreaction(H+, 0.0, 1.0, H[+1])
+@entity(O[-2], tot, 0)
+@logKreaction(O[-2], 0.0, 1.0, O)
+@entity(H2O, liter, 55.6)
+@logKreaction(H2O, 0.0, 1.0, O[-2])
+@species(Cl-, -1, 3.5, 0.015)
+@logKreaction(Cl-, 0.0, 1.0, Cl)
+@species(K+, 1, 3.5, 0.015)
+@logKreaction(K+, 0, 1.0, K)
+@species(Na+, 1, 4.0, 0.075)
+@logKreaction(Na+, 0.0, 1.0, Na)
+@entity(e-, diss, 0)
+@logKreaction(e-, 0, 1.0, E)
+// especes secondaires
+@species(OH-, -1, 3.5, 0.0)
+@logKreaction(OH-, -13.999530722624318, -1.0, H+, 1.0, H2O)
+@species(O2, 0, 0, 0.1)
+@logKreaction(O2, -86.08, -4.0, H+, 2.0, H2O, -4.0, e-)
+@species(H2, 0, 0, 0.1)
+@logKreaction(H2, -3.15, 2.0, H+, 2.0, e-)
+@species(NO2-, -1, 3.0, 0.0)
+@logKreaction(NO2-, 28.57, 2.0, H+, 1.0, NO3-, -1.0, H2O, 2.0, e-)
+@species(N2, 0, 0, 0.1)
+@logKreaction(N2, 207.08, 12.0, H+, 2.0, NO3-, -6.0, H2O, 10.0, e-)
+@species(NH3, 0, 0, 0.1)
+@logKreaction(NH3, 109.83278060519034, 9.0, H+, 1.0, NO3-, -3.0, H2O, 8.0, e-)
+@species(NH4+, 1, 2.5, 0.0)
+@logKreaction(NH4+, 119.077, 10.0, H+, 1.0, NO3-, -3.0, H2O, 8.0, e-)
+@species(CaOH+, 1)
+@logKreaction(CaOH+, -12.78, -1.0, H+, 1.0, Ca+2, 1.0, H2O)
+@species(NaOH, 0, 0, 0.1)
+@logKreaction(NaOH, -14.18, -1.0, H+, 1.0, Na+, 1.0, H2O)
+@species(KOH, 0, 0, 0.1)
+@logKreaction(KOH, -14.46, -1.0, H+, 1.0, K+, 1.0, H2O)
+
+//********* Extra text 3 **************
+@class: extra_text_3(){
+}
+@extra_text_3()
+//********* End of extra text 3 *******
+
+//********* Extra text 4 **************
+@class: extra_text_4(){
+}
+@extra_text_4()
+//********* End of extra text 4 *******
+
+//********* Adsorption Model Exch *******************
+//**** Model specific text **** 
+@class: adsorptionmodeltext(Exch){
+
+//The PHREEQC definition for comparison
+
+EXCHANGE_MASTER_SPECIES
+ Exch  Exch-
+
+
+EXCHANGE_SPECIES
+Exch- = Exch- ; log_k 0
+
+EXCHANGE_SPECIES
+Exch- + Na+ = ExchNa
+     log_k  0
+
+2 ExchNa + UO2+2 = Exch2UO2 + 2 Na+
+     log_k  0.45
+}
+//**** End of model specific text **** 
+
+//**** Model type code **** 
+@class: adsorptionmodelcode(Basic_surface){
+   @class: Basic_surface(name, parent_phase ,concentration){
+      // The Basic surface model just contains of a single phase
+      // that is linked to its parent phase via its concentration
+      @phase(<name>, <parent_phase>, <concentration>)
+   }
+}
+@adsorptionmodelcode(Basic_surface)
+//**** End of model type code **** 
+
+// CEC par kg d'eau de ref.txt (0.0011 mol de sites de ref.pqi / masse d'eau PHREEQC)
+@adsmodel(Exch, ads ,0.0011000000003130637, Basic_surface)
+@surfsite(Exch, X, 1, 0)
+// Gaines-Thomas comme PHREEQC : a_i = gamma_i * beta_i, beta_i = nu_i n_i / CEC ; gamma_i (WATEQ, charge nu_i,
+// -gamma a b de EXCHANGE_SPECIES) passe dans le log K : log K - log gamma_i ; coef 1/nu_i -> fraction de sites
+// pas de X-H : absent de phreeqc.dat
+@surfspecies(Exch, X, X-Na, 1.0)
+@logKreaction(Exch_X-Na, "(0.0 + Truesdell_A * 1.0 * sqrt(I) / (1 + Truesdell_B * 4.0 * sqrt(I)) - 0.075 * I)", 1.0, Na+, 1.0, Exch_X)
+@surfspecies(Exch, X, X-K, 1.0)
+@logKreaction(Exch_X-K, "(0.7 + Truesdell_A * 1.0 * sqrt(I) / (1 + Truesdell_B * 3.5 * sqrt(I)) - 0.015 * I)", 1.0, K+, 1.0, Exch_X)
+@surfspecies(Exch, X, X2-Ca, 0.5)
+@logKreaction(Exch_X2-Ca, "(0.8 + Truesdell_A * 4.0 * sqrt(I) / (1 + Truesdell_B * 5.0 * sqrt(I)) - 0.165 * I)", 1.0, Ca+2, 2.0, Exch_X)
+@surfspecies(Exch, X, X-NH4, 1.0)
+@logKreaction(Exch_X-NH4, "(0.5999999999999943 + Truesdell_A * 1.0 * sqrt(I) / (1 + Truesdell_B * 2.5 * sqrt(I)) - 0.0 * I)", 1.0, NH4+, 1.0, Exch_X)
+//********* End of Adsorption Model Exch *************
+
+//********* End of Adsorption Models *******
+//********* Extra text 5 **************
+@class: extra_text_5(){
+ // Space for extra code that will be used in the calculations but will not be changed by the GUI. 
+}
+@extra_text_5()
+//********* End of extra text 5 *******
+
+//********* Write SI_minerals ************************* 
+@Write_SI_minerals:
+@SI_mineral(Halite[s])
+@logKreaction(Halite[s], "-1 * (( (1.0 / log(10)) * ((1.6025 * log(10)) - (3700.0 / 8.3144598) * ((1 / @T()) - (1 / 298.15))) ))", 1.0, Cl-, 1.0, Na+)
+@SI_mineral(Lime[s])
+@logKreaction(Lime[s], "-1 * (( (1.0 / log(10)) * ((32.6993 * log(10)) - (-193910.0 / 8.3144598) * ((1 / @T()) - (1 / 298.15))) ))", 1.0, Ca+2, -2.0, H+, 1.0, H2O)
+@SI_mineral(Portlandite[s])
+@logKreaction(Portlandite[s], "-1 * (( (1.0 / log(10)) * ((22.804 * log(10)) - (-128620.0 / 8.3144598) * ((1 / @T()) - (1 / 298.15))) ))", 1.0, Ca+2, -2.0, H+, 2.0, H2O)
+//*************************************************** 
+//@PHREEQC_Output:

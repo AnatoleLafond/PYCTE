@@ -1,4 +1,4 @@
-"""Intermediate outputs: output = {'stepEnd' | 'speciation' | 'transport': [steps]}, txt and / or vtu (outputFormat)."""
+"""Intermediate outputs: output = {'stepEnd' | 'speciation' | 'transport': [steps]}, txt and / or vtu."""
 import difflib
 import numbers
 import os
@@ -12,8 +12,6 @@ from xml.sax.saxutils import quoteattr
 import numpy as np
 
 try:
-    # compiled with pycte (setup.py, pycte/text_src): the values written as repr / numpy astype(str) write them (same
-    # characters), ~6 times faster, without holding the GIL; without it (pycte installed without a C compiler) numpy
     from .. import _floatText
 except ImportError:
     _floatText = None
@@ -24,13 +22,12 @@ except ImportError:
 
 OUTPUT_KEYS = ('stepEnd', 'speciation', 'transport')
 OUTPUT_FORMATS = ('txt', 'vtu')
-LEGACY_FOLDERS = ('CouplingHistory', 'coupling', 'coupling_vtu', 'Speciation', 'PrimarySpecies', 'Transport', 'renouvellement', 'renewal')
+LEGACY_FOLDERS = ('CouplingHistory', 'coupling', 'coupling_vtu', 'Speciation', 'PrimarySpecies', 'Transport', 'renouvellement', 'renewal', 'monod')
 LEGACY_PREFIXES = ('outputTransport', 'outputVTU')
 RENAMED_KEYS = {'coupling': 'stepEnd'}
 
 
 def _stepValue(value):
-    """Whole step number, or None."""
     if isinstance(value, bool) or not isinstance(value, numbers.Real):
         return None
     try:
@@ -40,9 +37,6 @@ def _stepValue(value):
 
 
 def normalize(output, nSteps, dropped=None):
-    """output -> {key: set of step numbers}; ValueError if malformed. With a dict `dropped` (output steps of a bundled
-    example, the run made shorter), steps beyond the run are left out and listed there instead of being an error; a
-    key left without step keeps the last step."""
     if output is None:
         return {'stepEnd': {nSteps}}
     if output is False:
@@ -60,7 +54,7 @@ def normalize(output, nSteps, dropped=None):
         if isinstance(steps, (str, bytes)) or not hasattr(steps, '__iter__'):
             raise ValueError(f"output['{key}'] must be a list of time step numbers (got {steps!r})")
         steps = list(steps)
-        # a value that is not a whole number ('5', 2.5, True) used to be dropped without notice
+
         wrong = [s for s in steps if _stepValue(s) is None]
         if wrong:
             raise ValueError(f"output['{key}'] : {wrong} are not time step numbers (whole numbers, 0 = initial state)")
@@ -77,7 +71,6 @@ def normalize(output, nSteps, dropped=None):
 
 
 def normalizeFormat(outputFormat):
-    """outputFormat -> tuple of formats; ValueError if malformed."""
     if outputFormat is None:
         return ('txt',)
     if isinstance(outputFormat, str):
@@ -99,12 +92,10 @@ def normalizeFormat(outputFormat):
 
 
 def stepNumber(centralDict):
-    """Output number of the current step (0: initial speciation)."""
     return 0 if centralDict.get('firstStepEquilibrium') else centralDict['lStep'] + 1
 
 
 def wanted(centralDict, key, step=None):
-    """Should output `key` be written at the current step (or at step `step`)?"""
     steps = (centralDict.get('output') or {}).get(key)
     step = stepNumber(centralDict) if step is None else step
     paths = centralDict.get('paths') or {}
@@ -112,7 +103,6 @@ def wanted(centralDict, key, step=None):
 
 
 def filePath(centralDict, pathKey, prefix, step=None):
-    """Path <paths[pathKey]>/<prefix>_<n>.txt."""
     step = stepNumber(centralDict) if step is None else step
     return os.path.join(centralDict['paths'][pathKey], f"{prefix}_{step}.txt")
 
@@ -123,7 +113,6 @@ _MAX_PENDING_WRITES = 8
 
 
 def _submit(task, *args):
-    """Runs task(*args) on the output thread; raises the error of a finished write."""
     global _writer
     if _writer is None:
         _writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix='pycte-output')
@@ -133,7 +122,6 @@ def _submit(task, *args):
 
 
 def flush():
-    """Waits for the files being written; raises the first write error."""
     error = None
     while _writes:
         try:
@@ -145,7 +133,6 @@ def flush():
 
 
 def close():
-    """End of run: waits for the files being written and stops the output thread."""
     global _writer
     try:
         flush()
@@ -156,8 +143,6 @@ def close():
 
 
 def _textFast(frame, header=True):
-    """Rows of `frame` as to_csv(index=False, sep='\\t', header=header) writes them, or None outside the float64
-    case."""
     names = frame.columns.tolist()
     if header and not all(isinstance(c, str) and c and not any(ch in c for ch in '\t"\r\n') for c in names):
         return None
@@ -167,8 +152,6 @@ def _textFast(frame, header=True):
     if np.isnan(values).any():
         return None
     if _floatText is not None and values.dtype == np.float64 and values.ndim == 2:
-        # the same text: each value as astype(str) writes it (repr of the float), rows joined by tabs, each ended by
-        # os.linesep, after the header line
         body = _floatText.rows(values, '\t', os.linesep)
         if header:
             return '\t'.join(names) + os.linesep + body
@@ -179,8 +162,6 @@ def _textFast(frame, header=True):
 
 
 def writeText(path, frame, header=True):
-    """`frame` -> tab-separated text file, same bytes as frame.to_csv(path, index=False, header=header, sep='\\t')."""
-    # without header, an empty frame gives an empty file (to_csv), not an empty line
     text = _textFast(frame, header) if len(frame.columns) and (header or len(frame)) else None
     if text is None:
         frame.to_csv(path, index=False, header=header, sep='\t')
@@ -197,8 +178,6 @@ def _writeFiles(textPath, vtuPath, frame, coord, reference):
 
 
 def write(centralDict, frame, pathKey, prefix, step=None):
-    """Writes `frame` as <prefix>_<n>.txt and / or .vtu, following outputFormat (on the output thread). Solver instance
-    of a role with several instances (solverInstances): in the sub-folder of the instance, e.g. transport/<name>/."""
     step = stepNumber(centralDict) if step is None else step
     paths = centralDict['paths']
     instance = centralDict.get('solverInstance') if pathKey != 'stepEnd' else None
@@ -218,7 +197,6 @@ def write(centralDict, frame, pathKey, prefix, step=None):
 
 
 def _points(frame, coord, reference):
-    """(n, 3) node coordinates and coordinate columns of `frame` (or of `reference`)."""
     for source in (frame, reference):
         if source is None or len(source) != len(frame):
             continue
@@ -235,7 +213,6 @@ _meshCache = {}
 
 
 def _cells(points):
-    """VTK cells of the nodes: segments (1D), quads / hexahedra (rectilinear grid) or vertices."""
     n = len(points)
     key = (n, hash(points.tobytes()))
     if key in _meshCache:
@@ -268,7 +245,6 @@ def _cells(points):
 
 
 def writeVTU(path, frame, coord, reference=None):
-    """`frame` -> VTK unstructured grid file `path`."""
     points, skip = _points(frame, coord, reference)
     if points is None:
         from . import warningManager
@@ -319,7 +295,6 @@ def writeVTU(path, frame, coord, reference=None):
 
 
 def folders(runFolder, output, comsolTags=(), formats=('txt',)):
-    """Requested output folders {paths key: path}, with their _vtu twins."""
     run = Path(runFolder)
     tree = {}
     if 'stepEnd' in output:
@@ -339,14 +314,12 @@ def folders(runFolder, output, comsolTags=(), formats=('txt',)):
     return paths
 
 
-MARKER = '.pycte_output'        # written in each output folder pycte creates
-# StepEnd_3.txt, nativeTransport_5.vtu, COMSOL_0.txt, renewal/renewal.txt
-OUTPUT_FILE = re.compile(r'^([A-Za-z][\w-]*_\d+\.(txt|vtu)|renewal\.txt)$')
+MARKER = '.pycte_output'
+
+OUTPUT_FILE = re.compile(r'^([A-Za-z][\w-]*_\d+\.(txt|vtu)|renewal\.txt|monod\.txt)$')
 
 
 def _pycteFolder(folder):
-    """True if the folder holds pycte outputs only: its MARKER, or (outputs of a version without the marker) only output
-    files and folders of output files."""
     if (folder / MARKER).is_file():
         return True
     for entry in folder.rglob('*'):
@@ -356,9 +329,6 @@ def _pycteFolder(folder):
 
 
 def prepareFolders(runFolder, paths):
-    """Removes the output folders of a previous run and creates the requested ones, with their MARKER. A folder named
-    like an output folder that holds other files (a folder of the user) is never removed: renamed <name>_<date-time>
-    when the run needs its name, left alone otherwise. Returns the warnings (renamed folders)."""
     run = Path(runFolder)
     known = set(OUTPUT_KEYS) | {f"{key}_vtu" for key in OUTPUT_KEYS} | set(LEGACY_FOLDERS)
     needed = {Path(path).relative_to(run).parts[0].lower() for path in paths.values()}
@@ -369,13 +339,12 @@ def prepareFolders(runFolder, paths):
         try:
             if _pycteFolder(entry):
                 shutil.rmtree(entry)
-            elif entry.name.lower() in needed:          # lower: Transport and transport are one folder on Windows
+            elif entry.name.lower() in needed:
                 kept = entry.with_name(f"{entry.name}_{time.strftime('%Y%m%d-%H%M%S')}")
                 entry.rename(kept)
                 warnings.append(f"pycte : the folder {entry.name} holds files that are not pycte outputs : it is kept, "
                                 f"renamed {kept.name}, and {entry.name} is created for the outputs of this run")
         except PermissionError as error:
-            # Windows: a file open in Excel, a viewer or another Python session cannot be removed nor its folder renamed
             raise RuntimeError(f"pycte : the outputs of the previous run in {entry} cannot be replaced : "
                                f"{error.filename or entry} is open in another program (Excel, a viewer, another "
                                "Python session) : close it, or run in another folder") from None

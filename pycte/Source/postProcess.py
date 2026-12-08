@@ -1,5 +1,4 @@
 """Post-processing of pycte outputs into DataFrames: postProcess, availableSpecies and getTimes."""
-
 import os
 import re
 import warnings
@@ -14,12 +13,11 @@ _SETTINGS_HEADER = "pycte : Settings of the run"
 
 
 def _stepNumber(fileName):
-    """Time step number contained in the file name (PhreeqC_12.txt -> 12)."""
     match = re.search(r"(\d+)", os.path.splitext(os.path.basename(fileName))[0])
     return int(match.group(1)) if match else float("inf")
 
 
-_OUTPUT_TXT = re.compile(r"^[A-Za-z][\w-]*_\d+\.txt$")      # StepEnd_3.txt, PhreeqC_12.txt (not ic.txt)
+_OUTPUT_TXT = re.compile(r"^[A-Za-z][\w-]*_\d+\.txt$")
 
 
 def _outputFiles(folder):
@@ -27,8 +25,6 @@ def _outputFiles(folder):
 
 
 def _resolveFolders(folder=None):
-    """folder -> (output folder, run folder): stepEnd/ first (the outputs at the end of the steps), then speciation/
-    and the folders of older versions; a folder of outputs can also be given itself."""
     if folder in (None, "", "."):
         folder = os.getcwd()
     folder = os.path.abspath(os.path.expanduser(str(folder)))
@@ -51,14 +47,12 @@ def _resolveFolders(folder=None):
 
 
 def _readOutput(path):
-    """One output file -> DataFrame (tab-separated, whitespace for old files)."""
     with open(path, "r", encoding="utf-8", errors="replace") as handle:
         header = next((line for line in handle if line.strip() and not line.lstrip().startswith("%")), "")
     return pd.read_csv(path, sep="\t" if "\t" in header else r"\s+", comment="%", header=0)
 
 
 def _loadOutputs(outputFolder):
-    """Output files sorted by step -> [(step, file name, DataFrame)]."""
     files = sorted(_outputFiles(outputFolder), key=_stepNumber)
 
     outputs = []
@@ -80,7 +74,6 @@ def _loadOutputs(outputFolder):
 
 
 def _readTimeSteps(runFolder, logName=_LOG_NAME):
-    """(times, unit) written in warning.log, or (None, None)."""
     logPath = os.path.join(runFolder, logName)
     if not os.path.isfile(logPath):
         return None, None
@@ -113,7 +106,6 @@ def _readTimeSteps(runFolder, logName=_LOG_NAME):
 
 
 def _physicalTime(times, step, offset):
-    """Physical time of output file n, or None."""
     if not times:
         return None
     if offset and step == 0:
@@ -125,7 +117,6 @@ def _physicalTime(times, step, offset):
 
 
 def _selectRow(frame, cell, x):
-    """Selects the cell used for the breakthrough."""
     if x is not None:
         if "x" not in frame.columns:
             raise KeyError(
@@ -147,7 +138,6 @@ def _selectRow(frame, cell, x):
 
 
 def _unpackRequest(value):
-    """breakthrough= / columnProfile= value -> (species, folder, n)."""
     if value is None:
         return None, None, None
     if isinstance(value, str):
@@ -171,7 +161,6 @@ def _unpackRequest(value):
 
 
 def _resolveSpecies(requested, columns):
-    """Validates the requested species list against the available columns."""
     available = [c for c in columns if c not in _COORD_COLS]
     if requested is None:
         return available
@@ -188,7 +177,6 @@ def _resolveSpecies(requested, columns):
 
 
 def _applyRename(frame, rename):
-    """Renames the columns of the result (dict {old: new})."""
     if not rename:
         return frame
     if not isinstance(rename, dict):
@@ -205,7 +193,6 @@ def _applyRename(frame, rename):
 
 
 def _uniqueColumns(new, base, key=None):
-    """Suffixes (_2, _3, ...) the columns of `new` already present in `base`."""
     renaming = {}
     for column in new.columns:
         if column == key or column not in base.columns:
@@ -224,7 +211,6 @@ def _uniqueColumns(new, base, key=None):
 
 
 def _appendColumns(base, new):
-    """Adds the columns of `new` to `base`, aligned on 't' or 'x' when possible."""
     if not isinstance(base, pd.DataFrame):
         raise TypeError(
             "pycte.postProcess : append= expects an existing DataFrame "
@@ -275,7 +261,6 @@ _databaseCache = {}
 
 
 def _formulaElements(name):
-    """Element composition of a species formula, or None."""
     formula = re.sub(r"\(aq\)$", "", str(name).strip())
     formula = re.sub(r"(\+\d+|-\d+|\++|-+)$", "", formula)
     if not formula:
@@ -313,7 +298,6 @@ def _formulaElements(name):
 
 
 def _readText(path):
-    """Content of a database file, whatever its encoding."""
     with open(path, "rb") as handle:
         raw = handle.read()
     for encoding in ("utf-8", "cp1252", "latin-1"):
@@ -325,7 +309,6 @@ def _readText(path):
 
 
 def _phreeqcAqueous(text):
-    """Aqueous species of a PhreeqC database (SOLUTION_SPECIES and masters)."""
     from .extractDB import _PHREEQC_KEYWORDS, _parse_reaction_side
 
     species = set()
@@ -348,7 +331,6 @@ def _phreeqcAqueous(text):
 
 
 def _loadDatabase(path):
-    """PhreeqC .dat or ORCHESTRA .inp database for the totals, or None."""
     path = os.path.abspath(path)
     try:
         key = (path, os.path.getmtime(path))
@@ -385,7 +367,6 @@ def _loadDatabase(path):
 
 
 def _loggedDatabase(runFolder, logName=_LOG_NAME):
-    """Database path written in warning.log by the run, or None."""
     logPath = os.path.join(runFolder, logName)
     if not os.path.isfile(logPath):
         return None
@@ -398,7 +379,6 @@ def _loggedDatabase(runFolder, logName=_LOG_NAME):
 
 
 def _findDatabase(database, runFolder, columns):
-    """Database for the totals: argument, warning.log, then run folder."""
     if database is not None:
         candidates = [database, os.path.join(runFolder, str(database))]
         for candidate in candidates:
@@ -446,7 +426,6 @@ def _findDatabase(database, runFolder, columns):
 
 
 def _looksAqueous(column):
-    """Without database: is this output column an aqueous species?"""
     if column in _COORD_COLS or column in _SOLVENT or "_" in column:
         return False
     if column.lower() in _NOT_SPECIES:
@@ -455,7 +434,6 @@ def _looksAqueous(column):
 
 
 def _totalTarget(name, components):
-    """Component summed by Tot!_<name>."""
     if name in components:
         return name
     elements = _formulaElements(name)
@@ -471,7 +449,6 @@ def _totalTarget(name, components):
 
 
 def _totalCoefficients(totals, columns, database):
-    """{'Tot!_X': {aqueous species: stoichiometric coefficient of X}}."""
     if database is not None:
         aqueous = [c for c in columns if c in database["aqueous"]]
     else:
@@ -510,7 +487,6 @@ def _totalCoefficients(totals, columns, database):
 
 
 def _addTotals(outputs, totals, database):
-    """Adds the Tot!_X columns to every output frame."""
     columns = list(dict.fromkeys(c for _, _, frame in outputs for c in frame.columns))
     coefficients = _totalCoefficients(totals, columns, database)
     completed = []
@@ -525,7 +501,6 @@ def _addTotals(outputs, totals, database):
 
 
 def availableSpecies(folder=None):
-    """Lists the species (columns other than x/y/z) present in the outputs."""
     outputFolder, _ = _resolveFolders(folder)
     outputs = _loadOutputs(outputFolder)
     if not outputs:
@@ -536,10 +511,8 @@ def availableSpecies(folder=None):
 def postProcess(species=None, folder=None, breakthrough=None,
                 columnProfile=None, t=None, cell=-1, x=None,
                 rename=None, append=None, database=None):
-    """Outputs of a run -> DataFrame: breakthrough (one cell, every step, default) or columnProfile (every cell, step t).
 
-        df = pycte.postProcess(['Ca+2', 'Tot!_C'], folder, cell=-1)
-        df = pycte.postProcess(columnProfile=(['Ca+2'], folder, 12))"""
+
     if breakthrough is not None and columnProfile is not None:
         raise TypeError(
             "pycte.postProcess : breakthrough= and columnProfile= are "
@@ -609,7 +582,6 @@ def postProcess(species=None, folder=None, breakthrough=None,
 
 
 def _breakthroughFrame(outputs, speciesList, times, offset, cell, x):
-    """Value of one cell for each time step."""
     rows = []
     for step, fileName, frame in outputs:
         missing = [s for s in speciesList if s not in frame.columns]
@@ -633,7 +605,6 @@ def _breakthroughFrame(outputs, speciesList, times, offset, cell, x):
 
 
 def _profileFrame(outputs, speciesList, times, offset, t):
-    """Spatial profile: all cells, at one (or several) time steps."""
     byStep = {step: (fileName, frame) for step, fileName, frame in outputs}
     steps = sorted(byStep)
 
@@ -679,7 +650,7 @@ def _profileFrame(outputs, speciesList, times, offset, t):
     return result, (resolved[0] if single else resolved)
 
 
-_SPECIATION_SOLVERS = ["PhreeqC", "xGEMS", "ORCHESTRA", "nativeKinetics"]
+_SPECIATION_SOLVERS = ["PhreeqC", "xGEMS", "ORCHESTRA", "nativeKinetics", "monod"]
 _TRANSPORT_SOLVERS = ["COMSOL", "nativeTransport", "PFLOTRAN"]
 
 _SOLVER_LABELS = {}
@@ -702,7 +673,6 @@ _VALUE_RE = re.compile(r"([\d]+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*(msec|sec|min|h|d)
 
 
 def _normalizeText(text):
-    """Replaces any known solver name with its generic label."""
     for name, label in sorted(_SOLVER_LABELS.items(), key=lambda kv: -len(kv[0])):
         text = re.sub(rf"\b{re.escape(name)}\b", label, text)
     return text
@@ -725,7 +695,6 @@ _SHORT_STOPWORDS = {"time", "of", "the", "a", "an", "in", "for", "during", "tota
 
 
 def _shortColumn(description, module):
-    """Short column name of a warning.log time label."""
     role = module.capitalize() if module in _KNOWN_ROLES else ""
     text = description.strip().lower()
 
@@ -744,7 +713,6 @@ def _shortColumn(description, module):
 
 
 def _parseLogFile(path, short=True):
-    """warning.log -> (metrics, warnings count, errors, coupling completed)."""
     rawMetrics = []
     warningsCount = None
     errors = []
@@ -812,7 +780,7 @@ def _parseLogFile(path, short=True):
 
 def getTimes(folder=None, logName=_LOG_NAME, short=True,
              rename=None, append=None, label=None):
-    """Computation times of a run, read from warning.log -> one-row DataFrame."""
+
     if folder in (None, "", "."):
         folder = os.getcwd()
     folder = os.path.abspath(os.path.expanduser(str(folder)))

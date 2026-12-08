@@ -1,11 +1,4 @@
-"""pycte - PYthon generiC inTerfacE: coupling of speciation and transport solvers.
-
-    import pycte
-    pycte.load("CementClayInterface")    # bundled example, see pycte.examples()
-    pycte.maxTime(100)                   # one function per setting
-    if __name__ == "__main__":
-        pycte.run()"""
-
+"""pycte - PYthon generiC inTerfacE: coupling of speciation and transport solvers."""
 import copy
 import importlib
 import multiprocessing
@@ -30,7 +23,7 @@ _RECOGNIZED_SETTINGS = (
     "firstStepEquilibrium", "nonTrivialDecomposition", "preliminaryEquilibrium",
     "MultiCompoundTransport", "initialConditions",
     "crossDependencies", "description","chemPath", "trsptPath", "phases","output", "outputFormat", "consoleDisplay",
-    
+
     "current", "SI", "mineralReversibility",
     "cutoffAq", "cutoffPha", "cutoffExch", "cutoffSurf",
     "masterSpecies", "solutionSpecies", "masterExchange", "exchangeSpecies",
@@ -45,9 +38,9 @@ _RECOGNIZED_SETTINGS = (
     "waterMass", "primarySpeciesExchSorbed", "couplingFormalism",
     "transportedSpecies", "inputVariableOrchestra", "outputVariableOrchestra",
     "orchestraCutOff", "OrchestraMemory", "stoich",
-    
+
     "comsolComp", "comsolIntFunction", "comsolStudy", "comsolVTU",
-    "outputComsol", "comsolReactionTerms", "pflotranReactionTerms", "pflotranScale",
+    "outputComsol", "comsolReactionTerms", "comsolRetry", "pflotranReactionTerms", "pflotranScale",
 
     "velocity", "advection", "FickDiffusion", "porousTransport", "ADE", "advectionScheme", "renewal", "donnan",
     "dispersivity", "firstBoundary", "secondBoundary", "boundaryConditions", "boundaryTransferCoeff",
@@ -58,7 +51,7 @@ _RECOGNIZED_SETTINGS = (
 
     "systemSpecies", "phasesAsPrimary", "densityPhreeqC", "kineticsSpecies", "colAq",
     "kineticReactions", "kineticMethod", "kineticRtol", "kineticAtol", "kineticChunkSize",
-    "kineticCheckMB", "kineticTolMB",
+    "kineticCheckMB", "kineticTolMB", "monodReactions",
 
     "adeSolver", "adeSubSteps", "adeTimeScheme", "cflSafety", "maxSubCycling", "tortuosity", "saturation", "gasVolume",
     "coordinateSystem", "cylinderHeight", "speciesValence", "speciesDiffCoeff", "speciesPorosity", "crossDiffusion",
@@ -71,12 +64,12 @@ _RECOGNIZED_SETTINGS = (
 
 )
 
-# former names still accepted : setting -> current name
+
 _ALIASES = keywordValidation.ALIASES
 
-_settings = {}          # settings of the next run()
-_user = {}              # settings given after load(), they win over the example
-_options = {}           # options of the loaded example (its OPTIONS), e.g. {'MCT': True}
+_settings = {}
+_user = {}
+_options = {}
 _current_example = None
 
 _MISSING = object()
@@ -102,19 +95,16 @@ del _name, _make_setter
 
 
 def _canonical(settings):
-    """Example settings with former setting names replaced by the current ones."""
     return {_ALIASES.get(key, key): value for key, value in (settings or {}).items()}
 
 
 def _same_choice(a, b):
-    """Compares two setting values, ignoring case for texts."""
     if isinstance(a, str) and isinstance(b, str):
         return a.lower() == b.lower()
     return a == b
 
 
 def _lookup_variant(variants, value):
-    """Looks `value` up in a dict of variants, ignoring case."""
     if not variants:
         return None
     if value in variants:
@@ -126,7 +116,6 @@ def _lookup_variant(variants, value):
 
 
 def _rebuild():
-    """Rebuilds the loaded example: SETTINGS, solver variants, variant(), then the user's settings."""
     example = _current_example
     settings = _canonical(copy.deepcopy(example.SETTINGS))
     chem = _user.get("chemistryModule", settings.get("chemistryModule"))
@@ -151,7 +140,6 @@ def _rebuild():
 
 
 def _select(name, value, target):
-    """Solver or example option: plain setting, or example rebuilt (previous choice kept on error)."""
     if _current_example is None:
         _settings[name] = value
         return
@@ -168,19 +156,16 @@ def _select(name, value, target):
 
 
 def chemistryModule(value):
-    """Sets chemistryModule (and the loaded example's settings for this solver)."""
     keywordValidation.checkSetting("chemistryModule", value)
     _select("chemistryModule", value, _user)
 
 
 def transportModule(value):
-    """Sets transportModule (and the loaded example's settings for this solver)."""
     keywordValidation.checkSetting("transportModule", value)
     _select("transportModule", value, _user)
 
 
 def _optionValue(name, value, default):
-    """Value of an example option (a boolean also accepts 'True' / 'False' and 1 / 0)."""
     if isinstance(default, bool):
         text = str(value).strip().lower()
         if text in ("true", "1"):
@@ -192,7 +177,6 @@ def _optionValue(name, value, default):
 
 
 def __getattr__(name):
-    """Options of the loaded example (its OPTIONS), e.g. pycte.MCT(False)."""
     options = getattr(_current_example, "OPTIONS", None) or {}
     if name not in options:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
@@ -209,7 +193,6 @@ def __getattr__(name):
 
 
 def reset():
-    """Clears every declared setting."""
     global _current_example
     _settings.clear()
     _user.clear()
@@ -218,10 +201,6 @@ def reset():
 
 
 def _coupling(settings):
-    """Settings of the run: operatorSplitting (named scheme) and OSdefined (sequence) exclude each other; the one
-    given after load() replaces the example's, which is left out. Otherwise the example's OSdefined won over the
-    user's operatorSplitting, and the user's OSdefined gave a warning naming the example's scheme. Both given by the
-    user: kept, engine warns that operatorSplitting is ignored."""
     settings = dict(settings)
     if _current_example is not None:
         for mine, other in (("operatorSplitting", "OSdefined"), ("OSdefined", "operatorSplitting")):
@@ -231,8 +210,6 @@ def _coupling(settings):
 
 
 def run(config=None):
-    """Runs pycte with the declared settings, with `config`, or with the caller's globals. The declared settings are
-    kept after the run (Jupyter: run again, or change one setting and run again); load() and reset() clear them."""
     import sys
     if sys._getframe(1).f_globals.get('__name__') == '__mp_main__':
         return None
@@ -246,7 +223,7 @@ def run(config=None):
 
     if _settings:
         config = types.SimpleNamespace(**_coupling(_settings))
-        # output steps of the example (not given by the user): those beyond a shortened run are left out by engine
+
         config._exampleOutput = _current_example is not None and "output" not in _user
         return engine.main(config, known=_RECOGNIZED_SETTINGS + tuple(_ALIASES))
 
@@ -254,8 +231,6 @@ def run(config=None):
 
 
 def solvers(show=True):
-    """Solvers this installation can run: {name: 'ok (...)' or 'missing : how to install'}; printed by default.
-    COMSOL is found, not started (its licence is checked by the first run)."""
     import shutil
     status = {}
 
@@ -315,12 +290,10 @@ def solvers(show=True):
 
 
 def examples():
-    """Names of the bundled examples."""
     return sorted(m.name for m in pkgutil.iter_modules(_examples_pkg.__path__))
 
 
 def load(name):
-    """Loads a bundled example as the current settings (later setting calls override it)."""
     try:
         mod = importlib.import_module(f".{name}", package=_examples_pkg.__name__)
     except ModuleNotFoundError:
@@ -335,7 +308,6 @@ def load(name):
 
 
 def run_from_file(path):
-    """Runs an old-style config script (settings as globals)."""
     import importlib.util
     import os
 

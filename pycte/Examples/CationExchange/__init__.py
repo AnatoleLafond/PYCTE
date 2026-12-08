@@ -1,9 +1,4 @@
-"""Cation exchange (ex. 11 of PhreeqC, Appelo et al. 2013): CaCl2 displaces Na, K and NO3 from a 1D column.
-
-    pycte.load("CationExchange")          # PhreeqC + nativeTransport
-    pycte.chemistryModule("orchestra")    # or "nativeSpeciation", "phreeqcrm"
-    pycte.transportModule("comsol")       # or "pflotran"
-"""
+"""Cation exchange (ex. 11 of PhreeqC): CaCl2 displaces Na, K and NO3 from a 1D column."""
 from pathlib import Path
 
 _DIR = Path(__file__).parent
@@ -16,7 +11,7 @@ _exchangerPhreeqC = ["CaX2", "KX", "NaX", "NH4X"]
 _speciesOrchestra = [
     "Exch_X2-Ca", "Exch_X-K", "Exch_X-Na", "Exch_X-NH4", "Ca+2", "CaOH+", "Cl-", "H+", "H2", "K+", "KOH",
     "N2", "Na+", "NaOH", "NH3", "NH4+", "NO2-", "NO3-", "O2", "OH-"]
-# sorbed species -> ORCHESTRA output variable (sorbed amount of the element ; Exch_X-NH4 not in the database)
+
 _exchangerOrchestra = {"Exch_X2-Ca": "Ca.solid", "Exch_X-K": "K.solid", "Exch_X-Na": "Na.solid",
                        "Exch_X-NH4": "Exch_X-NH4.con"}
 
@@ -38,14 +33,12 @@ SETTINGS = dict(
 
 
 def _chemistry(chemistryModule):
-    """Settings of the speciation solver and its aqueous species."""
     phreeqcFiles = dict(chemPath=str(_DIR / "phreeqc.dat"), initialConditions=str(_DIR / "phreeqcIC.txt"),
                         coupledVariables=_speciesPhreeqC)
     aqueousPhreeqC = [s for s in _speciesPhreeqC if s not in _exchangerPhreeqC]
     if chemistryModule in ("PhreeqC", "PhreeqcRM"):
         return phreeqcFiles, aqueousPhreeqC
     if chemistryModule == "nativeSpeciation":
-        # initial conditions in species : MultiCompoundTransport=False (True would expect element totals)
         return dict(phreeqcFiles, MultiCompoundTransport=False,
                     chemistry={"elements": _elements, "exchanger": "X", "cec": 0,
                                "chemPath": str(_DIR / "phreeqc.dat")}), aqueousPhreeqC
@@ -63,7 +56,6 @@ def _chemistry(chemistryModule):
 
 
 def variant(chemistryModule, transportModule):
-    """Settings of the solver pair (called by pycte at every solver change)."""
     settings, aqueous = _chemistry(chemistryModule)
     if transportModule == "nativeTransport":
         firstBoundary = {s: 0 for s in settings["coupledVariables"]}

@@ -1,5 +1,5 @@
+"""Aldicarb infiltration with first-order degradation (COMSOL model)."""
 from pathlib import Path
-
 _DIR = Path(__file__).parent
 
 _species = ["Aldicarb", "Oxime", "Sulfoxide", "Sulfoxide_ox", "Sulfone", "Sulfone_ox"]

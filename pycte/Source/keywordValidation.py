@@ -1,6 +1,4 @@
-"""Validation of the pycte settings: checkSetting when given, checkGiven and checkModules at run start.
-
-RULES maps each setting to its rule; ALIASES maps former setting names to the current ones."""
+"""Validation of the pycte settings: checkSetting when given, checkGiven and checkModules at run start."""
 import difflib
 import importlib
 import numbers
@@ -17,12 +15,11 @@ except ImportError:
 
 
 def _module(name):
-    """pycte module `name`, imported when a rule needs it (engine imports this module)."""
     return importlib.import_module(f"{__package__}.{name}" if __package__ else name)
 
 
 class KeywordError(ValueError):
-    """Invalid pycte setting(s): the message lists every problem found."""
+    pass
 
 
 ALIASES = {"systemSpeciation": "coupledVariables", "renouvellement": "renewal", "especeCharge": "speciesValence",
@@ -51,7 +48,6 @@ def _isSequence(value):
 
 
 class Rule:
-    """A check: errors(value, where) -> messages (empty: valid)."""
     text = "a value"
 
     def errors(self, value, where):
@@ -117,8 +113,6 @@ class Text(Rule):
 
 
 class Choice(Rule):
-    """A text among `options`, compared after `normalize`."""
-
     def __init__(self, options, normalize=lambda s: s.strip().lower(), shown=None):
         self.normalize = normalize
         self.options = {normalize(o) for o in options}
@@ -140,8 +134,6 @@ class FilePath(Rule):
 
 
 class Optional(Rule):
-    """None, or `rule`."""
-
     def __init__(self, rule):
         self.rule = rule
         self.text = f"None or {rule.text}"
@@ -154,8 +146,6 @@ class Optional(Rule):
 
 
 class AnyOf(Rule):
-    """Accepted by one of `rules`."""
-
     def __init__(self, *rules, text=None, pick=None):
         self.rules, self.pick = rules, pick
         self.text = text or " or ".join(r.text for r in rules)
@@ -171,8 +161,6 @@ class AnyOf(Rule):
 
 
 class ListOf(Rule):
-    """A list, tuple or 1-D array of items checked by `item`."""
-
     def __init__(self, item, length=None, minLength=0, unique=False, text=None):
         self.item, self.length, self.minLength, self.unique = item, length, minLength, unique
         if length:
@@ -207,8 +195,6 @@ class Pair(ListOf):
 
 
 class DictOf(Rule):
-    """A dict with keys checked by `key` and values by `value`."""
-
     def __init__(self, value=None, key=None, keys=None, text=None):
         self.value, self.key, self.keys = value or Anything(), key or Text(), keys
         self.text = text or (f"a dict {{{self.key.text.replace('a text (str)', 'name')}: {self.value.text}}}"
@@ -233,8 +219,6 @@ class DictOf(Rule):
 
 
 class Nodes(Rule):
-    """A number checked by `number`, or one per node."""
-
     def __init__(self, number):
         self.number = number
         self.text = f"{number.text}, or one such value per node (list or 1-D array)"
@@ -253,8 +237,6 @@ class Nodes(Rule):
 
 
 class Custom(Rule):
-    """check(value) raises ValueError / TypeError when the value is refused."""
-
     def __init__(self, check, text):
         self.check, self.text = check, text
 
@@ -280,7 +262,7 @@ def _transportModule(value):
 def _osDefined(value):
     engine = _module('engine')
     OSschemes = _module('OSschemes')
-    # lenient: a name that is not a solver may be an instance of solverInstances (checked at run start)
+
     OSschemes.parseDefined(value, engine.chem_map, engine.trspt_map, lenient=True)
 
 
@@ -307,7 +289,6 @@ def _outputFormat(value):
     outputManager.normalizeFormat(value)
 
 
-# lowest temperature in K accepted: below, the value is most likely in °C (25 for 298.15 K)
 MIN_KELVIN = 200.0
 
 
@@ -401,7 +382,6 @@ def _crossDependencies(value):
             raise ValueError(f"crossDependencies[{key!r}] must be a list of names (str) or {{name: [...]}} groups")
 
 
-# keys of the nativeSpeciation chemistry dict, as call.buildConfig reads them: a misspelled key was ignored
 CHEMISTRY_KEYS = ('elements', 'chemPath', 'minerals', 'gases', 'sorbedSpecies', 'cec', 'exchanger', 'temperature', 'ph',
                   'phReagent', 'diagnostics', 'species', 'totalsOutput', 'redox', 'pe', 'tol', 'chargeBalance')
 
@@ -416,7 +396,7 @@ def _chemistry(value):
                              + f", allowed : {', '.join(CHEMISTRY_KEYS)}")
     if 'elements' not in value:
         raise ValueError("the key 'elements' (list of the elements of the chemical system) is required")
-    # temperature: a number in K, or the name of a column (in K)
+
     if 'temperature' in value and not isinstance(value['temperature'], str):
         try:
             _kelvin(value['temperature'])
@@ -450,8 +430,6 @@ def _electrodeReactions(value):
                                  "'stoich' {species: coefficient}")
 
 
-# keys of a reaction of kineticReactions, as nativeKinetics._prepare reads them: a misspelled 'products' was ignored
-# (reactant consumed without product, mass lost) ; 'name' is a label
 KINETIC_REACTION_KEYS = ('rate_law', 'consumes', 'products', 'k', 'name')
 
 
@@ -479,6 +457,10 @@ def _kineticReactions(value):
             raise ValueError(f"reaction {i} : 'k' must be a number >= 0 (per second)")
 
 
+def _monodReactions(value):
+    _module('monod').check(value)
+
+
 def _kineticMethod(value):
     if isinstance(value, type):
         return
@@ -488,6 +470,25 @@ def _kineticMethod(value):
         hint = [lower[h] for h in difflib.get_close_matches(str(value).lower(), list(lower), n=1)]
         raise ValueError(f"expected one of {', '.join(methods)} (scipy solve_ivp, case sensitive)"
                          + (f" : did you mean {hint[0]!r} ?" if hint else ""))
+
+
+def _comsolRetry(value):
+    if isinstance(value, bool):
+        return
+    if not isinstance(value, (list, tuple)):
+        raise ValueError("expected True, False or a list of attempts")
+    for attempt in value:
+        if not isinstance(attempt, dict) or not attempt:
+            raise ValueError("each attempt is a non-empty dict {solver feature path (e.g. 't1', 't1/se1/ss2'): "
+                             "{property: value}}")
+        for path, settings in attempt.items():
+            if not isinstance(path, str) or not path.strip():
+                raise ValueError(f"{path!r} : a solver feature path is a non-empty str (e.g. 't1')")
+            if not isinstance(settings, dict) or not settings:
+                raise ValueError(f"{path!r} : expected a non-empty dict {{property: value}}")
+            for prop in settings:
+                if not isinstance(prop, str) or not prop.strip():
+                    raise ValueError(f"{path!r} : {prop!r} is not a property name (str)")
 
 
 def _stoich(value):
@@ -595,12 +596,16 @@ RULES = {
     "comsolVTU": Anything("ignored (former keyword, see outputFormat)"),
     "outputComsol": Optional(NAMES),
     "comsolReactionTerms": Bool(),
+    "comsolRetry": Optional(Custom(_comsolRetry, "True, False or a list of attempts {solver feature path: "
+                                                 "{property: value}}, e.g. [{'t1': {'maxstepbdf': '({dt})/20'}}]")),
     "pflotranReactionTerms": Optional(AnyOf(Bool(), Choice(('sandbox',)), text="True, False or 'sandbox'")),
     "pflotranScale": Optional(DictOf(NUMBER, text="a dict {column: factor} (column x factor in testpycte.h5)")),
 
     "chemistry": Optional(Custom(_chemistry, "a dict of nativeSpeciation settings {'elements': [...], ...}")),
     "kineticReactions": Optional(Custom(_kineticReactions, "a non-empty list of reaction dicts "
                                                            "{'rate_law': ..., 'products': ..., 'k': ...}")),
+    "monodReactions": Optional(Custom(_monodReactions, "a list of Monod reactions {'muMax': ..., 'biomass': ..., "
+                                                       "'terms': [...], 'stoichiometry': {...}}")),
     "kineticMethod": Custom(_kineticMethod, "a scipy solve_ivp method"),
     "kineticRtol": POSITIVE, "kineticAtol": POSITIVE,
     "kineticChunkSize": Optional(Integer(1)),
@@ -678,7 +683,6 @@ def _ruleOf(name):
 
 
 def errorsOf(name, value):
-    """Problems of setting `name` = `value` (empty: valid)."""
     rule = _ruleOf(name)
     return rule.errors(value, name) if rule is not None else []
 
@@ -697,14 +701,12 @@ def _report(problems, inRun):
 
 
 def checkSetting(name, value):
-    """Checks one setting when it is given (KeywordError, also in warning.log)."""
     problems = errorsOf(name, value)
     if problems:
         _report(problems, inRun=False)
 
 
 def checkGiven(settings):
-    """Run start: checks every given setting and refuses unknown names (KeywordError)."""
     known = set(settings.known or RULES) | set(ALIASES)
     problems = []
     for name in settings.givenNames():
@@ -721,9 +723,6 @@ def checkGiven(settings):
 
 
 def _misspelledVariables(module, known):
-    """Old-style script: its other variables are not refused, so a misspelled setting would be ignored and its default
-    used. A variable named as a setting but for the case (timestep for timeStep) is an error, a variable close to a
-    setting (outpt for output) a warning."""
     byLower = {k.lower(): k for k in known}
     problems = []
     for name, value in vars(module).items():
@@ -746,9 +745,6 @@ def _existing(settings, key, default):
 
 
 def checkModules(settings, chemistryModule, transportModule, common=True):
-    """Run start: rules depending on the chosen solvers (KeywordError). With solverInstances: once per instance, with
-    the settings of the instance and None for the solver of the other role; common: rules of the run (initial
-    conditions), checked once."""
     problems = []
     given = settings.given
     value = settings.peek
@@ -782,6 +778,7 @@ def checkModules(settings, chemistryModule, transportModule, common=True):
 
     required = {'ORCHESTRA': ('inputVariableOrchestra', 'outputVariableOrchestra'),
                 'nativeKinetics': ('kineticReactions',),
+                'monod': ('monodReactions',),
                 'nativeSpeciation': ('chemistry',)}.get(chemistryModule, ())
     for key in required:
         if not given(key) or value(key) is None:

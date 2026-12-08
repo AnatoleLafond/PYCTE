@@ -127,14 +127,14 @@
 
 //********* The primary entities *******
 
-// LES 6 FORMES SONT DES COMPOSANTS INDEPENDANTS (primary entities).
-// Chaque forme est a la fois l'espece aqueuse ET son propre composant : c'est
-// legitime car aucune d'elles ne se decompose sur un autre composant (pas de
-// @logKreaction, donc pas d'auto-reference possible).
-//   entree  : <nom>.tot   (concentration totale imposee, mol/l)
-//   sortie  : <nom>.con   (concentration de l'espece, mol/l)
-// Le bilan de masse est pose sur la phase "tot" pour que la variable d'entree
-// s'appelle bien <nom>.tot.
+// THE 6 FORMS ARE INDEPENDENT COMPONENTS (primary entities).
+// Each form is both the aqueous species AND its own component: this is
+// valid because none of them is expressed in another component (no
+// @logKreaction, so no self-reference is possible).
+//   input   : <name>.tot   (imposed total concentration, mol/l)
+//   output  : <name>.con   (species concentration, mol/l)
+// The mass balance is set on the "tot" phase so that the input variable
+// is named <name>.tot.
 
 @species(Aldicarb, 0)
 @primary_entity(Aldicarb, -9.0, tot, 1e-20)
@@ -196,25 +196,25 @@
 @class: extra_text_2a(){
 
 //=====================================================================================
-// RESEAU CINETIQUE DE L'ALDICARBE -- avancement fait par ORCHESTRA
+// ALDICARB KINETIC NETWORK -- time stepping done by ORCHESTRA
 //
 //   Aldicarb  --k1-->  Sulfoxide  --k2-->  Sulfone
 //      | k3                | k4               | k5
 //      v                   v                  v
 //    Oxime            Sulfoxide_ox        Sulfone_ox
 //
-// ENTREES  : <nom>.c0   concentration de depart de chaque forme (mol/l)
-//            time       temps ecoule, EN HEURES
-//   CONTROLE : demander kin_version en sortie -> doit valoir 5
-// SORTIES  : <nom>.ct   concentration de chaque forme apres "time"
+// INPUTS   : <name>.c0   initial concentration of each form (mol/l)
+//            time        elapsed time, IN HOURS
+//   CHECK    : request kin_version as output -> must be 5
+// OUTPUTS  : <name>.ct   concentration of each form after "time"
 //
-// Constantes de vitesse (1/HEURE), dans l'ordre :
+// Rate constants (1/HOUR), in order:
 //   k1  Aldicarb  -> Sulfoxide
 //   k2  Sulfoxide -> Sulfone
 //   k3  Aldicarb  -> Oxime
 //   k4  Sulfoxide -> Sulfoxide_ox
 //   k5  Sulfone   -> Sulfone_ox
-// Pour les changer, editer la ligne ci-dessous.
+// To change them, edit the line below.
 //=====================================================================================
 
 @aldicarb_step(Aldicarb, Oxime, Sulfoxide, Sulfoxide_ox, Sulfone, Sulfone_ox, 0.015, 0.001, 0.00833333333333333, 0.000416666666666667, 0.00218333333333333)
@@ -229,8 +229,8 @@
 @logKreaction(Al+3, 0, 1.0, Al)
 
 
-// Doublon dans le fichier d'origine : Al+3 etait defini deux fois, ce qui compte
-// deux fois sa contribution a la force ionique et a la balance des charges.
+// Duplicate in the original file: Al+3 was defined twice, which counts
+// its contribution to the ionic strength and the charge balance twice.
 //@species(Al+3, 3)
 //@logKreaction(Al+3, 0, 1.0, Al)
 @entity(H[+1], tot, 0)
@@ -571,11 +571,11 @@
  // Space for extra code that will be used in the calculations but will not be changed by the GUI.
 
 //=====================================================================================
-// VARIANTE "DYNAMIQUE" (transport 1D) : au lieu de la solution analytique, calculer
-// la vitesse nette et laisser ORCHESTRA integrer les masses sur chaque pas de temps.
-// Il faut alors declarer les 6 especes comme composants independants, utiliser
-// @kinetic_rate(...) et appeler @update_mass(nom, literbulk) depuis un calculateur
-// separe (update_mass.inp), pilote par le fichier concert entre deux pas de temps.
+// "DYNAMIC" VARIANT (1D transport): instead of the analytical solution, compute
+// the net rate and let ORCHESTRA integrate the masses over each time step.
+// The 6 species must then be declared as independent components, use
+// @kinetic_rate(...) and call @update_mass(name, literbulk) from a separate
+// calculator (update_mass.inp), driven by the concert file between time steps.
 //=====================================================================================
 }
 @extra_text_5()

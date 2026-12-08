@@ -1,3 +1,4 @@
+"""pycte interface to PFLOTRAN: transport of commMtrx through its input deck and HDF5 files."""
 import time
 import numpy as np
 import os
@@ -19,7 +20,6 @@ except ImportError:
     import timeUnits
     import warningManager
     import display
-
 
 
 def writeTime(tps, arr=2):
@@ -44,7 +44,6 @@ WORK_FOLDER = "pflotranWork"
 
 
 def _readText(path):
-    """Text of a PFLOTRAN input and its encoding."""
     raw = Path(path).read_bytes()
     for encoding in ("utf-8", "cp1252"):
         try:
@@ -55,7 +54,6 @@ def _readText(path):
 
 
 def workingCopy(input_path, runFolder):
-    """Copies the PFLOTRAN input and the files it names to <run folder>/pflotranWork; returns the copy."""
     source = Path(input_path).resolve()
     work = (Path(runFolder) / WORK_FOLDER).resolve()
     if work == source.parent or work in source.parents:
@@ -82,7 +80,6 @@ def workingCopy(input_path, runFolder):
 
 
 def _speciesBlock(input_path, block):
-    """Names listed in a CHEMISTRY block of the PFLOTRAN input (PRIMARY_SPECIES, IMMOBILE_SPECIES, ...)."""
     names, inside = [], False
     with open(input_path, encoding=_readText(input_path)[1]) as f:
         for line in f:
@@ -107,7 +104,6 @@ NEGATIVE_SUFFIX = '_neg'
 
 
 def signedSpecies(input_path):
-    """Species transported as a positive and a negative part: <name>pycte and <name>_negpycte in PRIMARY_SPECIES."""
     tail = NEGATIVE_SUFFIX + 'pycte'
     return [n[:-len(tail)] for n in _speciesBlock(input_path, 'PRIMARY_SPECIES') if n.endswith(tail)]
 
@@ -158,23 +154,21 @@ def update_pflotran_time(input_path, new_time, unit):
 
 
 def normalizeVarName(name):
-
     s = name.lower()
     s = re.sub(r"^total[ _]", "", s)
     s = s.replace("minus", "-")
     s = s.replace("plus", "+")
     s = re.sub(r"dc\b", "", s)
-    # unit of a PFLOTRAN output ('Total Ca+2pycte [M]' -> 'ca+2pycte'); a name ending with ']' (Calcite[s]) is kept
+
     s = re.sub(r"\s+\[[^\]]*\]?\s*$", "", s)
     s = re.sub(r"\s+", " ", s).strip()
     return s
 
 
-_approximateMatches = set()     # (target, source) associations by substring already reported
+_approximateMatches = set()
 
 
 def matchVariables(source_names, target_names):
-
     norm_source = {name: normalizeVarName(name) for name in source_names}
     norm_target = {name: normalizeVarName(name) for name in target_names}
 
@@ -207,7 +201,7 @@ def matchVariables(source_names, target_names):
     try_pass(lambda tn, sn: sn == tn)
     try_pass(lambda tn, sn: sn.removesuffix("pycte") == tn)
     try_pass(lambda tn, sn: bool(tn) and tn in sn.split())
-    # last resort, a name containing the target: only when a single output variable does ('o2' is also in 'no2-')
+
     try_pass(lambda tn, sn: bool(tn) and tn in sn, unique=True)
 
     if remaining:
@@ -239,7 +233,6 @@ def convertUnit(value, from_unit, to_unit):
 
 
 def lastOutputFile(input_path, ext, runStart):
-    # PFLOTRAN output written by the current run: <stem>.h5, <stem>-NNN.h5 or <stem>-NNN.tec
     stem = re.escape(Path(input_path).stem)
     pattern = re.compile(rf"{stem}(?:-(\d+))?\.{ext}$")
     files = [f for f in Path(input_path).parent.iterdir()
@@ -257,7 +250,6 @@ def splitNameUnit(raw):
 
 
 def readTecplotOutput(last_file):
-    # TECPLOT format: values written with 7 significant digits only
     variables_line = None
     with last_file.open() as f:
         for line in f:
@@ -286,7 +278,6 @@ def readTecplotOutput(last_file):
 
 
 def readHdf5Output(last_file, centralDict):
-    # HDF5 format: double precision values, last output time of the file
     with h5py.File(last_file, 'r') as f:
         timeGroups = {}
         for key in f.keys():
@@ -303,17 +294,17 @@ def readHdf5Output(last_file, centralDict):
             if not isinstance(dset, h5py.Dataset):
                 continue
             name, unit = splitNameUnit(raw)
-            # same names as in the TECPLOT header ("Total_X" -> "Total X")
+
             name = re.sub(r"^(Total|Free|Material)_", r"\1 ", name)
             values = dset[()]
-            # structured grid: (nx, ny, nz) array, natural cell order is x fastest
+
             data[name] = np.ravel(values, order='F') if values.ndim > 1 else values
             variableUnits[name] = unit
 
     df = pd.DataFrame(data)
     if len(df) != len(centralDict['commMtrx']):
         raise ValueError(f"{last_file.name}: {len(df)} cells read, {len(centralDict['commMtrx'])} expected")
-    # cell centers are not stored for structured grids, the grid is the one of commMtrx
+
     for c in centralDict['coord']:
         df[c] = centralDict['commMtrx'][c].to_numpy()
         variableUnits[c] = None
@@ -321,9 +312,6 @@ def readHdf5Output(last_file, centralDict):
 
 
 def executable():
-    """PFLOTRAN executable, $PFLOTRAN_DIR/src/pflotran/pflotran, run through mpirun: checked when the run is set up
-    (not after the first speciation step). On Windows, without mpirun (MS-MPI provides mpiexec, which pycte does not
-    call), a clear error: PFLOTRAN is run under Linux or WSL."""
     folder = os.environ.get("PFLOTRAN_DIR")
     if sys.platform == 'win32' and shutil.which("mpirun") is None:
         raise RuntimeError("PFLOTRAN : pycte runs PFLOTRAN as 'mpirun -n N $PFLOTRAN_DIR/src/pflotran/pflotran', and "
@@ -345,13 +333,10 @@ def executable():
 def transport(centralDict):
     sandbox = centralDict.get('pflotranReactionTerms') == 'sandbox'
 
-    # PFLOTRAN receives and returns the transported species (or totals, MultiCompoundTransport), the immobile species of
-    # its input (IMMOBILE_SPECIES) and the crossDependencies of the transport (temperature, porosity, ...); the other
-    # columns (crossDependencies of the speciation, Zz, solids unknown to PFLOTRAN) are copied back by trspt. Floor of
-    # 1e-40 on the species only (pe, a temperature in °C can be negative)
+
     crossTrspt = centralDict['crossDependencies']['transport']
     crossNames = crossTrspt['total']
-    quantity = crossTrspt['quantity']       # column -> quantity (tk -> temperature(K))
+    quantity = crossTrspt['quantity']
     given = (set(centralDict['transportedSpecies']) | set(immobileSpecies(centralDict['trsptPath'])) | set(crossNames)) - {'Zz'}
     signed = [s for s in signedSpecies(centralDict['trsptPath']) if s in given and s not in crossNames]
     spcArray = {}
@@ -371,8 +356,7 @@ def transport(centralDict):
                                 "negative part")
         spcArray[col] = np.where(arr < 1e-40, 1e-40, arr)
 
-    
-    # temperature sent in the unit of PFLOTRAN (°C), whatever the unit of its column (tk: K), as it is read back
+
     for col in crossNames:
         base, unit = extractTargetUnit(quantity.get(col, col))
         if col in spcArray and base.lower() == 'temperature' and unit:
@@ -391,7 +375,6 @@ def transport(centralDict):
 
     timeKey = (centralDict['dtStep'], centralDict['timeUnit'])
     if centralDict['lStep'] == 0 or _writtenTime.get(str(centralDict['trsptPath'])) != timeKey:
-        # PFLOTRAN notation: s, min, h, d, y ('m' would be read as metres)
         update_pflotran_time(centralDict['trsptPath'],centralDict['dtStep'], timeUnits.shortName(centralDict['timeUnit']))
         _writtenTime[str(centralDict['trsptPath'])] = timeKey
 
@@ -422,7 +405,7 @@ def transport(centralDict):
             failed = None
     if failed is not None:
         tail = logPath.read_text(errors='replace').strip().splitlines()[-15:]
-        raise RuntimeError(f"PFLOTRAN stopped with exit status {failed.returncode} at time step n°"
+        raise RuntimeError(f"PFLOTRAN stopped with exit status {failed.returncode} at time step #"
                            f"{centralDict['lStep'] + 1} : its log is {logPath} ; last lines :\n" + "\n".join(tail))
 
     calcTime = time.perf_counter() - ref
@@ -454,14 +437,14 @@ def transport(centralDict):
 
     targetNames = centralDict['coord'] + list(spcArray.keys())
 
-    # a crossDependency is matched by its quantity (column tk -> temperature, in K)
+
     targetBaseAndUnit = [extractTargetUnit(quantity.get(t, t)) for t in targetNames]
     matchTargets = [base for base, _ in targetBaseAndUnit]
 
-    varMapping = matchVariables(list(df.columns), matchTargets)   
+    varMapping = matchVariables(list(df.columns), matchTargets)
 
-    df = df[[varMapping[base] for base in matchTargets]]          
-    df.columns = targetNames                                      
+    df = df[[varMapping[base] for base in matchTargets]]
+    df.columns = targetNames
 
     for target, (base, desiredUnit) in zip(targetNames, targetBaseAndUnit):
         if desiredUnit is None:
@@ -486,11 +469,11 @@ def trspt(centralDict):
 
     comm, calcWallClock = transport(centralDict)
 
-    # columns not given to PFLOTRAN (crossDependencies of the speciation, Zz, ...): copied back after the transport
+
     toAdd = [c for c in centralDict['commMtrx'].columns if c not in comm.columns]
     if toAdd:
         comm = pd.concat([comm,centralDict['commMtrx'][toAdd]], axis=1)
-    comm = comm[[c for c in centralDict['commMtrx'].columns if c in comm.columns]]      # columns in the order of commMtrx
+    comm = comm[[c for c in centralDict['commMtrx'].columns if c in comm.columns]]
 
     if outputManager.wanted(centralDict, 'transport'):
        outputManager.write(centralDict, comm, 'transport', 'pflotran')

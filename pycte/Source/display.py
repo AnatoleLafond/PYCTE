@@ -1,5 +1,4 @@
-"""Console display of the coupling loop: 'progressBar' (one line redrawn: steps done, elapsed and remaining time) or 'steps' (step by step messages of pycte and of the solvers)."""
-
+"""Console display of the coupling loop: 'progressBar' or 'steps'."""
 import os
 import shutil
 import sys
@@ -12,11 +11,10 @@ WIDTH = 30
 
 _stepByStep = True
 _bar = None
-_lock = threading.RLock()     # bar redrawn by the main thread, messages also relayed by the pool callback threads
+_lock = threading.RLock()
 
 
 def canonical(mode):
-    """Display mode name among MODES (case-insensitive), ValueError otherwise."""
     for name in MODES:
         if isinstance(mode, str) and mode.strip().lower() == name.lower():
             return name
@@ -24,18 +22,15 @@ def canonical(mode):
 
 
 def configure(mode):
-    """Sets the display mode of this process."""
     global _stepByStep
     _stepByStep = canonical(mode) == 'steps'
 
 
 def stepByStep():
-    """True in 'steps' mode."""
     return _stepByStep
 
 
 def stepPrint(*args, **kwargs):
-    """print() of a per-step message, shown in 'steps' mode only."""
     if _stepByStep:
         print(*args, **kwargs)
 
@@ -73,7 +68,6 @@ def _encodes(stream, text):
 
 
 class _ProgressBar:
-    """ When using the screen command in Unix, sometimes the progress bar is displayed twice. God knows why."""
     def __init__(self, nSteps, tEnd, start):
         self.nSteps, self.tEnd, self.start = nSteps, tEnd, start
         self.stream = sys.stdout
@@ -85,7 +79,7 @@ class _ProgressBar:
         self.tenth = -1
         self.width = 0
         self.open = False
-        self.midLine = False      # console text written while the bar is shown, its line not ended yet
+        self.midLine = False
         self.last = (0, 0)
         self.shown = set()
 
@@ -109,12 +103,10 @@ class _ProgressBar:
             self.nextDraw = now + REFRESH
             text = self.line(done, t, now)
             if self.flush:
-                # A line wider than the terminal wraps and "\r" then only goes back to its last row: one bar per redraw
                 maxWidth = max(1, shutil.get_terminal_size().columns - 1)
                 text = text[:maxWidth]
                 self.width = min(self.width, maxWidth)
             if self.midLine:
-                # the bar goes below an unfinished console line instead of overwriting it
                 self.stream.write("\n")
                 self.midLine = False
                 self.width = 0
@@ -131,14 +123,12 @@ class _ProgressBar:
             self.stream.write(self.line(done, t, now) + "\n")
 
     def erase(self):
-        """Clears the bar line, the cursor back at its start (live bar only)."""
         if self.open:
             self.stream.write("\r" + " " * self.width + "\r")
             self.width = 0
             self.open = False
 
     def clear(self):
-        """Cursor at the start of an empty line: bar erased, unfinished console line ended."""
         self.erase()
         if self.midLine:
             self.stream.write("\n")
@@ -157,10 +147,6 @@ class _ProgressBar:
 
 
 class _Guard:
-    """sys.stdout / sys.stderr while the live bar is shown: any other console output (print of a solver, Python
-    traceback, ...) first erases the bar, which is redrawn below it once the line is ended, so the console keeps a
-    single bar whatever prints. Pass-through in a forked worker process and once the bar is finished."""
-
     def __init__(self, stream, bar):
         self._stream, self._bar, self._pid = stream, bar, os.getpid()
 
@@ -215,9 +201,6 @@ def progress(done, t):
 
 
 def message(text, key=None):
-    """print() of a message (a warning) during the loop: in 'progressBar' mode, written above the bar, which is
-    redrawn below it, so the console keeps a single bar; a message already shown (same `key`, the text by default)
-    is not shown again (warning.log keeps every occurrence)."""
     if _bar is None or _stepByStep:
         print(f"\n{text}", flush=True)
         return
@@ -232,7 +215,6 @@ def message(text, key=None):
 
 
 def finish():
-    """Coupling loop end (or error): ends the bar line, console streams given back."""
     global _bar
     _unguard()
     if _bar is not None:

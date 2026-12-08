@@ -1,3 +1,4 @@
+"""pycte interface to COMSOL (mph): transport of commMtrx in a COMSOL model."""
 import time
 import pandas as pd
 import importlib.util
@@ -14,13 +15,10 @@ except ImportError:
     import warningManager
     import display
     import timeUnits
-
 _comsol = {}
 _session = {}
 
-# messages of FlexNet (COMSOL licence manager, lib/win64/csnutil.dll) when every licence of a feature is taken: the only
-# errors initComsol waits on; any other start-up or loading error (no COMSOL, licence expired or unreachable, wrong
-# tag, unreadable .mph) stops the run at once
+
 LICENCE_BUSY = ("licensed number of users already reached", "users are queued for this feature",
                 "in the queue for this feature", "license server system temporarily busy")
 
@@ -134,9 +132,6 @@ def _startClient(cores=None):
     if client is None:
         client = mph.session.client
     if client is None:
-        # client-server by default (COMSOL computes in its own process): a stand-alone session loads COMSOL's OpenMP
-        # runtime (libiomp5md) in the Python process, and the one of numpy / scipy built with MKL then aborts the run
-        # (OMP Error #15, e.g. nativeKinetics + COMSOL). mph.option('session', 'stand-alone') still selects it
         if mph.option('session') in ('client-server', 'platform-dependent'):
             client = _newClient(cores)
         else:
@@ -153,8 +148,6 @@ def _startClient(cores=None):
     return client
 
 def _abortServer(server):
-    """Stops a COMSOL server whose session failed; returns what it wrote after its port line: a server that cannot check
-    out its licence starts, says why ('Closing server because the license ...') and closes."""
     process = getattr(server, 'process', None)
     output = ''
     if process is not None:
@@ -170,8 +163,6 @@ def _abortServer(server):
     return (output or '').strip()
 
 def _resetSession():
-    """After a failed start-up or model loading: client disconnected (its server may be gone), server stopped, so that the
-    next _startClient starts a new server; returns the output of the stopped server."""
     client = _session.pop('client', None)
     server = _session.pop('server', None)
     output = _session.pop('serverOutput', '')
@@ -219,9 +210,6 @@ def shutdownComsol():
         warningManager.warn(f"COMSOL : the COMSOL session could not be closed : {r}")
 
 def _interpolationColumns(javamodel, centralDict):
-    """(kind, function name) of each column of the interpolation function comsolTags[1] as the model defines it (read
-    before its file is replaced: COMSOL then adapts the columns to the new file); (None, None) if it is not an
-    interpolation table read from a file."""
     try:
         interpolation = javamodel.component(centralDict['comsolTags'][0]).func(centralDict['comsolTags'][1])
         return ([str(v) for v in interpolation.getStringMatrix('columnType')[0]][1::2],
@@ -231,10 +219,6 @@ def _interpolationColumns(javamodel, centralDict):
 
 
 def _checkColumns(centralDict, javamodel, layout):
-    """inputTransport.txt (read by the interpolation function comsolTags[1]) and the data1 export (read back by pycte)
-    have no header: columns are matched by position, whatever their names in the model. Their numbers are checked
-    against the model (a wrong count would shift every species), and the position table goes to warning.log so that
-    the order can be checked: the names of the model follow no rule pycte could check."""
     comp, func = centralDict['comsolTags'][0], centralDict['comsolTags'][1]
     coord = list(centralDict['coord'])
     columns = list(centralDict['commMtrx'].columns)
@@ -279,19 +263,19 @@ def initComsol(centralDict):
     inputPath = os.path.join(centralDict['inputPath'], 'inputTransport.txt')
     licenceTaken = False
     licence = False
-    startWaiting = time.perf_counter()         
+    startWaiting = time.perf_counter()
     while not licence:
         ref = time.perf_counter()
         try:
             client = _startClient(centralDict['transportThreads'])
             model = client.load(f"{centralDict['trsptPath']}")
             javamodel = model.java
-            layout = _interpolationColumns(javamodel, centralDict)     # read before the new file updates its columns
+            layout = _interpolationColumns(javamodel, centralDict)
             javamodel.component(f"{centralDict['comsolTags'][0]}").func(f"{centralDict['comsolTags'][1]}").set("filename", f"{inputPath}")
             init += time.perf_counter() - ref
             licence = True
             if licenceTaken:
-                waitingLicence = time.perf_counter() - startWaiting  
+                waitingLicence = time.perf_counter() - startWaiting
                 print("Licence released :)", end=" ", flush=True)
         except Exception as r:
             serverOutput = _resetSession()
@@ -309,7 +293,7 @@ def initComsol(centralDict):
         print(f"({writeTime(waitingLicence)} of waiting)", flush=True)
         scriptWarning += f"COMSOL init : {writeTime(waitingLicence)} of waiting\n"
     _checkColumns(centralDict, javamodel, layout)
-    _comsol.pop('handles', None)            # Java objects of a previous model: looked up again on this one
+    _comsol.pop('handles', None)
     _comsol['comsolClient'] = client
     _comsol['comsolModel'] = model
     _comsol['comsolJavaModel'] = javamodel
@@ -317,9 +301,6 @@ def initComsol(centralDict):
 
 
 def _handle(key, make):
-    """Java object of the loaded model (interpolation function, time feature of the study, export), looked up once per
-    model: each lookup (component(...).func(...), study(...).feature(...), result().export(...)) is a round trip to
-    the COMSOL server, a few ms each, ~10 of them at every step. Same objects, same calls on them as before."""
     handles = _comsol.setdefault('handles', {})
     found = handles.get(key)
     if found is None:
@@ -328,8 +309,6 @@ def _handle(key, make):
 
 
 def _studies(model):
-    """Java objects of the studies that mph's model.solve() runs, in its order, resolved once per model: mph resolves
-    them again at every call (tags, labels, search by label: ~10 round trips to the server)."""
     def resolve():
         studies = model / 'studies'
         nodes = studies.children()
@@ -340,9 +319,103 @@ def _studies(model):
 
 
 def _solve(model):
-    """model.solve() of mph (every study of the model, in its order), on the study objects resolved once."""
     for study in _studies(model):
         study.run()
+
+
+COMSOL_RETRY = (
+    {'t1': {'maxstepconstraintbdf': 'const', 'maxstepbdf': '({dt})/20'}},
+    {'t1': {'maxstepconstraintbdf': 'const', 'maxstepbdf': '({dt})/200'}},
+)
+
+
+def _retryAttempts(centralDict):
+    attempts = centralDict.get('comsolRetry')
+    if attempts is None or attempts is True:
+        return list(COMSOL_RETRY)
+    if attempts is False:
+        return []
+    return list(attempts)
+
+
+def _solverFeatures(javamodel, path):
+    found = []
+    for solTag in javamodel.sol().tags():
+        feature = javamodel.sol(str(solTag))
+        try:
+            for tag in path.split('/'):
+                feature = feature.feature(tag)
+        except Exception:
+            continue
+        found.append((f"{solTag}/{path}", feature))
+    return found
+
+
+def _applySolverSettings(javamodel, attempt, dt):
+    """applies an attempt ; returns [(feature, property, old value)] to restore, and the description of the changes"""
+    changed, described = [], []
+    try:
+        for path, settings in attempt.items():
+            features = _solverFeatures(javamodel, path)
+            if not features:
+                raise RuntimeError(f"comsolRetry : no solver feature {path!r} in the solution sequences of the model")
+            for name, feature in features:
+                for prop, value in settings.items():
+                    value = str(value).replace('{dt}', dt)
+                    old = feature.getString(prop) if feature.hasProperty(prop) else None
+                    feature.set(prop, value)
+                    changed.append((feature, prop, old))
+                    described.append(f"{name}.{prop} = {value}")
+    except Exception:
+        _restoreSolverSettings(changed)
+        raise
+    return changed, ", ".join(described)
+
+
+def _restoreSolverSettings(changed):
+    for feature, prop, old in reversed(changed):
+        if old is None:
+            continue
+        try:
+            feature.set(prop, old)
+        except Exception as r:
+            warningManager.warn(f"COMSOL : {prop} could not be set back to {old} : {r}")
+
+
+def _firstLine(error):
+    lines = [line.strip() for line in str(error).splitlines() if line.strip()]
+    useful = [line for line in lines if any(word in line.lower() for word in ('singular', 'converge', 'residual'))]
+    return " / ".join(dict.fromkeys(useful[:2])) or (lines or [type(error).__name__])[0]
+
+
+def _solveWithRetries(centralDict, model, javamodel, step):
+    """solves the step ; if COMSOL fails, solves it again with the attempts of comsolRetry.
+    Returns None (solved) or the list of the errors (first failure, then each attempt)"""
+    try:
+        _solve(model)
+        return None
+    except Exception as r:
+        errors = [r]
+    attempts = _retryAttempts(centralDict)
+    timeUnit = timeUnits.shortName(centralDict['timeUnit']).replace('y', 'a')
+    dt = f"{centralDict['dtStep']}[{timeUnit}]"
+    for k, attempt in enumerate(attempts, 1):
+        changed = []
+        try:
+            changed, described = _applySolverSettings(javamodel, attempt, dt)
+            print(f"{step} : COMSOL failed ({_firstLine(errors[-1])}), attempt {k}/{len(attempts)} : {described}",
+                  flush=True)
+            _solve(model)
+        except Exception as r:
+            errors.append(r)
+            continue
+        finally:
+            _restoreSolverSettings(changed)
+        warningManager.warn(f"{step} : COMSOL failed ({_firstLine(errors[0])}) ; solved again with {described} "
+                            f"(attempt {k}/{len(attempts)} of comsolRetry ; the next steps use the settings of the "
+                            "model again)")
+        return None
+    return errors
 
 
 def closeComsol(centralDict):
@@ -355,7 +428,6 @@ def closeComsol(centralDict):
     _comsol.clear()
 
 def transportComsol(centralDict):
-
     scriptWarning = ""
     warning = 0
     abort = False
@@ -369,7 +441,6 @@ def transportComsol(centralDict):
     if reactionTerms:
         outputManager.writeText(inputPath, _reactionInput(centralDict), header=False)
     else:
-        # same bytes as to_csv(index=False, header=False, sep='\t'), written faster for float64 columns
         outputManager.writeText(inputPath, centralDict['commMtrx'], header=False)
 
     if _comsol.get('comsolModel') is None:
@@ -390,7 +461,7 @@ def transportComsol(centralDict):
         interpolation.refresh()
         init += time.perf_counter() - ref
 
-        # COMSOL notation: s, min, h, d, a (year)
+
         timeUnit = timeUnits.shortName(centralDict['timeUnit']).replace('y', 'a')
 
         ref = time.perf_counter()
@@ -401,28 +472,23 @@ def transportComsol(centralDict):
     except Exception as r:
         print(r)
         warning += 1
-        scriptWarning += f"COMSOL, time = {centralDict['tStep']}{centralDict['timeUnit']}, time-step n° {centralDict['lStep']+1} : Fatal error occurred :\n{r}\n"
+        scriptWarning += f"COMSOL, time = {centralDict['tStep']}{centralDict['timeUnit']}, time-step #{centralDict['lStep']+1} : Fatal error occurred :\n{r}\n"
         abort = True
 
     if not abort:
-        try:
-            ref = time.perf_counter()
-            _solve(model)
-            calcTime += time.perf_counter() - ref
-        except Exception as r:
-            # failed model saved in the run folder: the original model (e.g. one from an installed example)
-            # stays untouched
+        step = f"COMSOL, t={centralDict['tStep']}{centralDict['timeUnit']}, time-step #{centralDict['lStep']+1}"
+        ref = time.perf_counter()
+        errors = _solveWithRetries(centralDict, model, javamodel, step)
+        calcTime += time.perf_counter() - ref
+        if errors:
             model.save(os.path.join(centralDict['inputPath'],
                                     os.path.splitext(os.path.basename(centralDict['trsptPath']))[0] + "_failed.mph"))
-            print(r)
-            warningManager.block(f"COMSOL, t={centralDict['tStep']}{centralDict['timeUnit']}, time-step n° {centralDict['lStep']+1} : {r}\n")
+            print(errors[0])
+            retries = "".join(f"\nattempt {k} of comsolRetry : {r}" for k, r in enumerate(errors[1:], 1))
+            warningManager.block(f"{step} : {errors[0]}{retries}\n")
             abort = True
 
     if not abort:
-
-
-
-
         outputPath = os.path.join(centralDict['inputPath'], 'outputTransport.txt')
         ref = time.perf_counter()
         data1 = _handle(('export', "data1"), lambda: javamodel.result().export("data1"))
@@ -474,7 +540,7 @@ def transportComsol(centralDict):
         return pd.DataFrame(), warning, scriptWarning, waitingLicence, abort, 0, init
 
 def reportComsol(centralDict, warning, scriptWarning, abort):
-    step = f"COMSOL, time = {centralDict['tStep']}{centralDict['timeUnit']}, time step n°{centralDict['lStep']+1}"
+    step = f"COMSOL, time = {centralDict['tStep']}{centralDict['timeUnit']}, time step #{centralDict['lStep']+1}"
     if warning:
         warningManager.block(f"{step} : the {warning} following warnings occurred ...\n {scriptWarning}", warning)
     if abort:
@@ -482,10 +548,6 @@ def reportComsol(centralDict, warning, scriptWarning, abort):
         raise RuntimeError(f"{step} : fatal COMSOL error (COMSOL message above in warning.log)")
 
 def _checkNodes(centralDict, comm):
-    """The data1 export replaces commMtrx: when it gives other nodes (the mesh nodes of the model: other number, other
-    coordinates or another order), the coupling goes on on the nodes of COMSOL (int1 interpolates its input by
-    coordinates). Said once in warning.log; settings that address nodes by their row in the initial conditions would
-    then point to other nodes: error."""
     if centralDict.get('comsolNodesChanged'):
         return
     before = centralDict['commMtrx']
@@ -517,7 +579,6 @@ def trspt(centralDict):
     reportComsol(centralDict, warning, scriptWarning, abort)
 
     if centralDict["preliminaryEquilibrium"]:
-    
         if len(comm) != len(centralDict['commMtrx']):
             print('Mtrx post transport length different from input: post trspt: ', len(comm), ' input: ', len(centralDict['commMtrx']))
             print('2nd try')
@@ -539,7 +600,7 @@ def trspt(centralDict):
             "COMSOLInterfTime_WallClock": centralDict['COMSOLInterfTime_WallClock'] + time.perf_counter() - startComsol - calcTime - init,
             "COMSOLInitTime" : centralDict["COMSOLInitTime"] + init,
             "COMSOLTotalTime" : centralDict["COMSOLTotalTime"] + time.perf_counter() - startComsol,
-            
+
             })
 
 

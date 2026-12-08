@@ -1,7 +1,7 @@
+"""Matching of the speciation and transport variables (crossDependencies, coupled names)."""
 from itertools import product
 import math
 import re
-
 FARADAY = 96485.33212
 GAS_CONSTANT = 8.314462618
 EH_PER_PE_K = math.log(10) * GAS_CONSTANT / FARADAY
@@ -13,7 +13,7 @@ PUNCH = {
 }
 
 _TK = ['tk', 'temperature(K)', 't', 'temp', 'tempK', 'tK', 'temperatureK', 'temperature']
-# temperatures in K only: the °C names (former crossDependency tc) are refused by crossDep
+
 _REMOVED_TC = ('tc', 'temperature(C)', 'tC', 'tempC', 'temperatureC')
 _PRESSURE = ['pressure', 'p', 'P']
 _PH = ['-la("H+")', 'ph', 'pH']
@@ -69,7 +69,6 @@ _CALL = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\((.*)\)$")
 
 
 def parseCommand(cmd):
-    """Command -> (function name, arguments), e.g. SI('Calcite') -> ('SI', ['Calcite'])."""
     match = _CALL.match(cmd)
     if not match:
         return cmd, []
@@ -78,12 +77,10 @@ def parseCommand(cmd):
 
 
 def byQuantity(block, io='input'):
-    """{solver quantity: column} of block['input'], ['output'] or ['total']."""
     return {block['quantity'][name]: name for name in block[io]}
 
 
 def crossDep(centralDict, crossDependencies, coupledVariables=None):
-    """crossDependencies -> per solver kind {'input', 'output', 'total', 'quantity'}, plus 'names' and unknowns."""
     knownNames = set(coupledVariables) if coupledVariables else set()
     for kind in ('speciation', 'transport'):
         words = [w for kw in crossDependencies.get(kind) or [] for w in (kw if isinstance(kw, dict) else [kw])]
@@ -93,7 +90,6 @@ def crossDep(centralDict, crossDependencies, coupledVariables=None):
                              "every temperature is in K : couple 'tk' (or 'temperature(K)') with a column in K")
 
     def resolveName(keyword, cells, args):
-        '''Column name of a crossDependency (alias in coupledVariables, or <prefix>_<args>).'''
         candidates = [keyword] + list(cells)
         if not args:
             for alias in candidates:
@@ -108,7 +104,6 @@ def crossDep(centralDict, crossDependencies, coupledVariables=None):
         return f"{cells[0]}_{suffix}"
 
     def inCells(keyword, cells):
-        '''Whether the word matches a cell, up to a trailing '_'.'''
         return keyword in cells or keyword.rstrip('_') in {c.rstrip('_') for c in cells}
 
     def combinations(val):
@@ -121,7 +116,6 @@ def crossDep(centralDict, crossDependencies, coupledVariables=None):
         return [(v,) for v in val] or [()]
 
     def fill(coupledParam, table, cmds, names, unmatched, generic):
-        '''Solver commands and column names of the keywords; the others go to `unmatched`.'''
         for cpld in coupledParam:
             if isinstance(cpld, dict):
                 for key, val in cpld.items():
@@ -144,7 +138,6 @@ def crossDep(centralDict, crossDependencies, coupledVariables=None):
                 names.append(resolveName(cpld, cells, ()))
 
     def pairByCmd(cmds, names):
-        '''Removes duplicated commands, keeping the first name.'''
         paired = {}
         for cmd, name in zip(cmds, names):
             paired.setdefault(cmd, name)
@@ -178,7 +171,6 @@ def crossDep(centralDict, crossDependencies, coupledVariables=None):
         return {'input': inputName, 'output': outputName, 'total': totalName, 'quantity': quantity}, ignored
 
     def known(table):
-        '''Quantities of a table with their aliases (error messages).'''
         table = table or {}
         inputs = {cells[0] for cells in table.get('input', [])}
         outputs = {cells[0] for cells in table.get('output', [])}

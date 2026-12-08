@@ -1,22 +1,4 @@
-
-"""Cement / clay interface benchmark: 15 cells of cement paste, 75 cells of clay, diffusion only.
-
-    pycte.load("CementClayInterface")    # PhreeqC, multi-compound transport
-    pycte.MCT(False)                     # multi-species transport
-    pycte.chemistryModule("orchestra")   # or "phreeqcrm", "nativeSpeciation"
-    pycte.diffusion("NernstPlanck")      # Nernst-Planck instead of Fick (species transported, MCT ignored)
-    pycte.transportModule("pflotran")    # PFLOTRAN (Fick) : pflotran_<chemistry>_<MCT|MS>.in, tracers of pflotranDB.txt
-    pycte.transportModule("comsol")      # COMSOL (Fick) : comsol_<chemistry>_<MCT|MS>.mph
-
-The cement water of CI_phreeqc.txt carries a charge imbalance of +0.0695 eq/kgw. The Nernst-Planck initial
-conditions (CI_*_NP.txt) add that amount of OH- to the cement water and re-equilibrate it with its phases
-(PhreeqC, pH 13.61 -> 13.66); the clay is unchanged. At zero current the charge of a cell is conserved, an
-imbalance would stay in the cement.
-
-Nernst-Planck: same porosities, De = porosity * tortuosity * Dw(species), Dw from phreeqc.dat (PHREEQC 3,
-phreeqc_rates.dat lineage, 25 °C; 1e-9 m2/s, the PHREEQC default, for the species without -dw), tortuosity
-= Fick pore coefficient / Dw(H2O), so that water diffuses as in the Fick case.
-"""
+"""Cement / clay interface benchmark: 15 cells of cement paste, 75 cells of clay, diffusion only."""
 import re
 from pathlib import Path
 
@@ -78,7 +60,6 @@ _secondBoundaryPhreeqCMCT = {
     'S(+4)': 7.548770853000002e-15, 'Si': 0.00017999956704318576, 'Sr': 0.0002521539815104087,
     'H': 111.0215997343147, 'O': 55.56547191826152, 'chargebalance': -2.21778e-08,
 }
-
 
 
 _crossOrchestra = [
@@ -184,7 +165,7 @@ def _orchestra(MCT):
         colAq=aqueous,
         transportedSpecies=aqueous,
         crossDependencies={"speciation": _crossOrchestra},
-        waterMass=_porosity,                # saturation = 1
+        waterMass=_porosity,
     )
     if MCT:
         settings.update(initialConditions=str(_DIR / "CI_orchestra_multiCompound.txt"),
@@ -226,13 +207,11 @@ _DW = {
 
 
 def _valence(species):
-    """Charge of a species from its name (trailing sign and number)."""
     sign = re.search(r'([+-])(\d*)$', species)
     return 0 if sign is None else int(sign.group(2) or 1) * (1 if sign.group(1) == '+' else -1)
 
 
 def _nernstPlanck(settings, orchestra):
-    """Nernst-Planck settings: Dw per species, tortuosity giving the Fick pore coefficient to water."""
     transported = [s for s in settings['transportedSpecies'] if s != 'chargebalance']
     name = (lambda s: s.replace('(', '[').replace(')', ']')) if orchestra else (lambda s: s)
     dw = {name(s): d for s, d in _DW.items()}

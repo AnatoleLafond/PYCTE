@@ -1,3 +1,4 @@
+"""pycte interface to PhreeqC (IPhreeqc): speciation of commMtrx in blocks of nodes."""
 import ctypes
 import difflib
 import numpy as np
@@ -27,13 +28,10 @@ except ImportError:
     import crossDependenciesManager
     import frames
 try:
-    # compiled with pycte (setup.py, pycte/phreeqc_src): a row of the selected output read in one call (same calls of
-    # GetSelectedOutputValue, same values); without it (pycte installed without a C compiler) the Python loop reads it
     from .. import _phreeqcRow
 except ImportError:
     _phreeqcRow = None
 try:
-    # compiled with pycte (pycte/text_src): float64 values written as repr writes them (the text of f"{x}"), faster
     from .. import _floatText
 except ImportError:
     _floatText = None
@@ -44,7 +42,6 @@ _EMPTY_FRAME = pd.DataFrame()
 
 
 def _dtypes(df):
-    """Column dtypes of df, without building a Series."""
     try:
         return df._mgr.get_dtypes()
     except AttributeError:
@@ -52,16 +49,14 @@ def _dtypes(df):
 
 
 def _selectColumns(df, names):
-    """df[names] (new frame, same values, same block and memory layout): frames.columnsOf."""
     return frames.columnsOf(df, names)
 
 
 def resetPhreeqC(verbose=False):
-
     global phreeqc, _threads
     _releasePreloaded()
     _stopScriptBuilders()
-    # blocks of speciationThreads > 1 (threads): instances released, the next run starts from new ones
+
     for block in _blocks:
         block.release()
     _blocks.clear()
@@ -116,7 +111,6 @@ _DATA_BLOCKS = {
 
 
 def _blockKeyword(line):
-    """PhreeqC keyword opening a data block on this line, or None."""
     words = line.split('#', 1)[0].split()
     if not words:
         return None
@@ -124,12 +118,10 @@ def _blockKeyword(line):
     return word if word in _DATA_BLOCKS or word.endswith(('_MODIFY', '_RAW')) else None
 
 
-# reaction of the pseudo-phases of fixedPhases whose name is known ; any other name needs its reaction as 4th item
 FIXED_PHASE_REACTIONS = {'Fix_ph': 'H+ = H+', 'Fix_H+': 'H+ = H+', 'Fix_pe': 'e- = e-'}
 
 
 def fixedPhaseSpecs(fixedPhases):
-    """fixedPhases {name: (SI, reactant, amount[, reaction])} -> [(name, SI, reactant, amount, reaction)]."""
     specs = []
     for name, value in (fixedPhases or {}).items():
         if not isinstance(value, (tuple, list)) or len(value) not in (3, 4):
@@ -144,7 +136,6 @@ def fixedPhaseSpecs(fixedPhases):
 
 
 def userDatabaseBlocks(values, fixpH=None, fixedPhases=None):
-    """Database keywords (and fixpH / fixedPhases phases) -> [(PhreeqC keyword, lines)]."""
     allowed = set(DATABASE_KEYWORDS.values())
     blocks = []
     for key, header in DATABASE_KEYWORDS.items():
@@ -179,7 +170,6 @@ def userDatabaseBlocks(values, fixpH=None, fixedPhases=None):
 
 
 def mergeDatabase(text, blocks):
-    """Database text with the user blocks added to the blocks of the same keyword."""
     lines = text.splitlines(keepends=True)
     newline = '\r\n' if lines and lines[0].endswith('\r\n') else '\n'
     keywords = [_blockKeyword(line) for line in lines]
@@ -207,7 +197,6 @@ def mergeDatabase(text, blocks):
 
 
 def prepareDatabase(chemPath, runFolder, values, fixpH=None, fixedPhases=None):
-    """chemPath, or its copy completed with the database keywords (<name>_pycte<ext> in the run folder)."""
     from pathlib import Path
     blocks = userDatabaseBlocks(values, fixpH, fixedPhases)
     if not blocks:
@@ -225,7 +214,6 @@ def prepareDatabase(chemPath, runFolder, values, fixpH=None, fixedPhases=None):
 
 
 def knobsText(knobs):
-    """KNOBS block of the knobs keyword (text or dict), '' without it."""
     if not knobs:
         return ''
     if isinstance(knobs, dict):
@@ -238,7 +226,6 @@ def knobsText(knobs):
 
 
 def selectedOutputNames(centralDict):
-    """Names read back from PhreeqC at each step: (totals, molalities, equilibrium phases) of SELECTED_OUTPUT."""
     phasesPrim = centralDict['primarySpecies']['phases']
     mctTotals = centralDict.get('mctTotals') if centralDict.get('MultiCompoundTransport') else None
     molalities = [spc for spc in centralDict['systemSpecies'] if spc not in phasesPrim]
@@ -253,8 +240,6 @@ _libraryPath = []
 
 
 def _iphreeqcLibrary():
-    """IPhreeqc library of phreeqpy (the file phreeqpy.iphreeqc.phreeqc_dll.IPhreeqc chooses), for the functions phreeqpy
-    does not wrap (GetWarningString); None if it is not there (other phreeqpy version). Found once per process."""
     if not _libraryPath:
         _libraryPath.append(_findIphreeqcLibrary())
     return _libraryPath[0]
@@ -263,7 +248,6 @@ def _iphreeqcLibrary():
 def _findIphreeqcLibrary():
     import phreeqpy.iphreeqc.phreeqc_dll as phreeqc_mod
     if sys.platform == 'win32':
-        # one name whatever the processor: platform.machine() (a WMI query on Windows, ~0.1 s) is not needed
         name = 'IPhreeqc-3.7.3.dll'
         path = os.path.join(os.path.dirname(phreeqc_mod.__file__), 'phreeqc3', name)
         return path if os.path.isfile(path) else None
@@ -279,14 +263,13 @@ def _findIphreeqcLibrary():
     return path if path and os.path.isfile(path) else None
 
 
-WATER_MOLES_PER_KG = 55.50868      # mol of H2O in 1 kg of water
+WATER_MOLES_PER_KG = 55.50868
 
 _warningReader = {}
 _warningsSeen = {'run': None, 'kinds': set()}
 
 
 def _warningFunction():
-    """GetWarningString of the IPhreeqc library of phreeqpy (ctypes), None if the library is not found."""
     if 'function' not in _warningReader:
         library = _iphreeqcLibrary()
         function = None
@@ -298,26 +281,18 @@ def _warningFunction():
 
 
 def warningText(solver):
-    """Warnings of the last run of an IPhreeqc instance ('' if the IPhreeqc library of phreeqpy is not found)."""
     function = _warningFunction()
     return (function(solver.id_) or b'').decode('utf-8', 'replace').strip() if function else ''
 
 
-# _phreeqcRow.after (pycte/phreeqc_src): the calls that follow the run of a node in one call; None with an older
-# build of _phreeqcRow, or without it
 _afterReader = getattr(_phreeqcRow, 'after', None)
-# the same, reading the given columns of the row only (VERSION 2 of _phreeqcRow); None with an older build
+
 _afterColumns = _afterReader if getattr(_phreeqcRow, 'VERSION', 1) >= 2 else None
-# _phreeqcRow.primary: the sums of primaryColumns in C (_primaryColumnsFast); None with an older build, or without it
+
 _primarySums = getattr(_phreeqcRow, 'primary', None)
 
 
 def _readColumns(header, needed):
-    """Columns of the selected output read back at a step without speciation output: (their positions in the header, as
-    an array of C ints, its address, their count, their names) for the names of `needed` (the names read from the
-    frame of the selected output after the node loop). None, every column being read: needed None (speciation output
-    written: every column), without _afterColumns, a header not made of distinct strings, no column or every column
-    needed."""
     if needed is None or _afterColumns is None:
         return None
     if not all(type(name) is str for name in header) or len(set(header)) != len(header):
@@ -330,8 +305,6 @@ def _readColumns(header, needed):
 
 
 def _afterAddresses(solver):
-    """(GetWarningString or 0 without it, GetSelectedOutputRowCount, GetSelectedOutputColumnCount,
-    GetSelectedOutputValue) addresses and the offsets of the type and value of a VAR, for _phreeqcRow.after."""
     found = getattr(solver, '_pycteAfter', None)
     if found is None:
         warning = _warningFunction()
@@ -345,13 +318,6 @@ def _afterAddresses(solver):
 
 
 def _afterRun(solver, header, block, filled, blockAddress, columns=None):
-    """(warningText, row_count, column_count of the selected output, status) after the run of a node, in one call of
-    _phreeqcRow.after (the same calls of IPhreeqc, in the order of speciationPhreeqC: GetWarningString, the row count,
-    the column count when there is a row). With the header known and the block of the rows: the last row is read into
-    block[filled] (status 0) as selectedOutputRow reads it, when it has len(header) columns, all doubles; status 1:
-    not read; 2 (not all doubles), 3 (error code): to be read value by value, as selectedOutputRow does then.
-    columns (_readColumns of the header): only these columns of the row are read, into block[filled] (as many values),
-    status 2 / 3 when one of them is not a double / gives an error code."""
     warning, rows, cols, value, typeOffset, valueOffset = _afterAddresses(solver)
     expected, buffer, size, dest = -1, 0, 0, 0
     if (header is not None and block is not None and filled < len(block)
@@ -370,8 +336,6 @@ def _afterRun(solver, header, block, filled, blockAddress, columns=None):
 
 
 def newWarnings(text, run, seen=None):
-    """Lines of `text` of a kind (numbers left out) not reported yet in this run by this process (seen: by this block of
-    nodes, see _Block): a warning repeated at every node and step is written once in warning.log."""
     state = _warningsSeen if seen is None else seen
     if state['run'] != run:
         state.update(run=run, kinds=set())
@@ -388,8 +352,6 @@ def newWarnings(text, run, seen=None):
 
 
 def newIPhreeqc():
-    """IPhreeqc instance on the library of phreeqpy that warningText reads; a missing phreeqpy, or an IPhreeqc library
-    that cannot be loaded, stops the run with the fix (the first instance is made when the run is set up)."""
     try:
         import phreeqpy.iphreeqc.phreeqc_dll as phreeqc_mod
     except ImportError as err:
@@ -403,27 +365,15 @@ def newIPhreeqc():
                            "is one phreeqpy supports (Windows, Linux x86_64 / aarch64, macOS)") from err
 
 
-# IPhreeqc instances loaded while the run is set up (preloadIPhreeqc): PhreeqC reads the database in a thread (~75 ms
-# for ThermoChimie, the GIL released by ctypes) while Python extracts it and sets up the transport. Each one is what
-# newIPhreeqc() + loadDatabase() gives where it is taken (takeIPhreeqc): the same database text, KNOBS and RATES,
-# nothing else run on it. Taken by the kineticRates check, checkOutputNames and the first speciation (instance of the
-# process, or of each block of nodes); those not taken are released by resetPhreeqC. A load that failed is done again
-# where the instance is taken, as before, so that its error is raised there. The instance is made, and the texts
-# prepared, by the thread of the set-up: the thread of the load only makes the calls of IPhreeqc (each return from
-# one needs the GIL, which the set-up holds most of the time: a few returns only, otherwise the load would end later
-# than the set-up needs it).
-_preloaded = []                 # [(database settings, future of the loaded instance)]
-_preloaders = []                # threads of the loads (one per instance), stopped by _releasePreloaded
+_preloaded = []
+_preloaders = []
 _preloadLock = threading.Lock()
-# smallest database text preloaded: each return of a thread from IPhreeqc waits for the GIL (up to the 5 ms switch
-# interval) while the set-up runs Python, so that two loads of phreeqc.dat (34 kB, 2 x 6 ms) end ~55 ms later and the
-# set-up waits for them (+12 to +20 ms on CationExchange and CalciteDolomite), while ThermoChimie (636 kB, 2 x 76 ms)
-# loads in 165 ms during the set-up (CementClayInterface: set-up -30 to -40 ms, initialisation -75 ms)
+
+
 _PRELOAD_MIN_TEXT = 200_000
 
 
 def _databaseSettings(centralDict):
-    """What loadDatabase reads: the database file (absolute path, modification time and size), knobs, kineticRates."""
     path = os.path.abspath(str(centralDict['chemPath']))
     stat = os.stat(path)
     return (path, stat.st_mtime_ns, stat.st_size, centralDict.get('knobs'), centralDict.get('kineticRates'))
@@ -437,10 +387,6 @@ def _sameSettings(a, b):
 
 
 def _loadInto(solver, text, knobs, rates):
-    """loadDatabase(solver, ...) of a database without INCLUDE$, read as `text`, then its KNOBS block (knobsText, ''
-    without it) and RATES script (_ratesScript, None without it): the calls of IPhreeqc of loadDatabase, in its order
-    (thread of preloadIPhreeqc). An error is raised, the instance released (then made and loaded again where it is
-    taken, whose error is raised there)."""
     try:
         solver.load_database_string(text)
         if solver.phc_database_error_count:
@@ -459,35 +405,31 @@ def _loadInto(solver, text, knobs, rates):
 
 
 def preloadIPhreeqc(chemPath, knobs, kineticRates, count):
-    """Starts loading IPhreeqc instances with this database (see _preloaded), so that `count` of them are being loaded
-    or waiting; nothing without phreeqpy or the IPhreeqc library that warningText reads, for a small database
-    (_PRELOAD_MIN_TEXT) or one read with its INCLUDE$ files (loaded from its path)."""
     settings = {'chemPath': chemPath, 'knobs': knobs, 'kineticRates': kineticRates}
     try:
         if count <= 0 or _iphreeqcLibrary() is None:
             return
         key = _databaseSettings(settings)
-        # read here (encoding detected, cached for the extraction and every load), not in the threads
+
         text = _databaseText(key[0])
         if len(text) < _PRELOAD_MIN_TEXT or 'INCLUDE$' in text.upper():
             return
         knobsScript = knobsText(knobs)
         ratesScript = _ratesScript(kineticRates) if kineticRates else None
     except Exception:
-        return                          # the error comes again where the instance is made, as before
+        return
     with _preloadLock:
         missing = count - sum(1 for known, _ in _preloaded if _sameSettings(known, key))
         if missing <= 0:
             return
-        # every instance made before the first load starts: in the IPhreeqc library, making an instance while another
-        # one loads its database took 16 ms instead of 0.2 ms, and slowed that load down (CationExchange); loads of
-        # instances made beforehand run side by side (3 loads of ThermoChimie in 72 ms, one in 68 ms), one per thread
+
+
         solvers = []
         for _ in range(missing):
             try:
                 solvers.append(newIPhreeqc())
             except Exception:
-                break                   # made where it is taken, its error raised there
+                break
         if not solvers:
             return
         loader = concurrent.futures.ThreadPoolExecutor(max_workers=len(solvers), thread_name_prefix='pycte-iphreeqc')
@@ -497,9 +439,6 @@ def preloadIPhreeqc(chemPath, knobs, kineticRates, count):
 
 
 def takeIPhreeqc(centralDict):
-    """An instance preloaded with the database of centralDict (newIPhreeqc() + loadDatabase(..., centralDict)), waited
-    for if it is still loading; None when there is none, or when its load failed: the caller then makes and loads its
-    instance as before."""
     if not _preloaded:
         return None
     try:
@@ -517,7 +456,6 @@ def takeIPhreeqc(centralDict):
 
 
 def _releasePreloaded():
-    """End of run: the preloaded instances not taken are released, the threads of the loads stopped."""
     with _preloadLock:
         pending = [future for _, future in _preloaded]
         _preloaded.clear()
@@ -537,16 +475,12 @@ def _releasePreloaded():
 
 
 def checkOutputNames(centralDict):
-    """Stops the run when PhreeqC does not know a name it is asked for at each step (species, totals, phases): PhreeqC
-    only warns ('Did not find species, Ca2+.') and returns 0, so that a misspelled species (Ca2+ or Ca++ for Ca+2, the
-    element Cl for Cl-) would be set to 0 from the first step. PhreeqC itself checks the names, on the database of the
-    run (keywords of pycte merged), with the SELECTED_OUTPUT of the run."""
     totals, molalities, phases = selectedOutputNames(centralDict)
-    # loaded while the database was extracted (preloadIPhreeqc: only with the IPhreeqc library found)
+
     solver = takeIPhreeqc(centralDict)
     loaded = solver is not None
     if not loaded:
-        solver = newIPhreeqc()          # first instance of the run: a missing phreeqpy stops it here, with the fix
+        solver = newIPhreeqc()
         if _iphreeqcLibrary() is None:
             solver.destroy_iphreeqc()
             warningManager.warn("PhreeqC : IPhreeqc library of phreeqpy not found, the names of the coupled variables "
@@ -585,7 +519,6 @@ def checkOutputNames(centralDict):
         known = {}
 
     def hint(kind, name):
-        # same species with the charge written the PhreeqC way first: Ca++ -> Ca+2, Ca2+ -> Ca+2, CO32- -> CO3-2
         swapped = re.match(r'^(.*\D)(\d)([+-])$', name)
         same = [c for c in dict.fromkeys([extractDB._canonical_charge(name)]
                                          + ([f"{swapped[1]}{swapped[3]}{swapped[2]}"] if swapped else []))
@@ -608,7 +541,6 @@ _databaseTexts = {}
 
 
 def _databaseText(path):
-    """Text of the database file at the absolute `path` (encoding detected), read once per file version."""
     try:
         from . import extractDB
     except ImportError:
@@ -621,10 +553,6 @@ def _databaseText(path):
 
 
 def _loadDatabaseFile(solver, chemPath):
-    """chemPath into an IPhreeqc instance. Its text is read here (encoding detected) and given to PhreeqC, which then
-    opens no file: a path with accents (Données) is no problem, nor a latin-1 database. A database with INCLUDE$ is
-    loaded from its path (the included files are found next to it). A load error (syntax) stops the run with the
-    messages of PhreeqC, instead of 'No database is loaded' at the first step."""
     try:
         from . import extractDB
     except ImportError:
@@ -641,7 +569,6 @@ def _loadDatabaseFile(solver, chemPath):
 
 
 def loadDatabase(solver, centralDict):
-    """Loads chemPath, the KNOBS and the kineticRates into an IPhreeqc instance."""
     _loadDatabaseFile(solver, centralDict['chemPath'])
     knobs = knobsText(centralDict.get('knobs'))
     if knobs:
@@ -659,7 +586,6 @@ def loadDatabase(solver, centralDict):
 
 
 def _ratesScript(rates):
-    """Script of the kineticRates (content of a RATES block, with or without its RATES line) run by loadDatabase."""
     text = str(rates).strip('\n')
     words = text.split()
     if not words or words[0].upper() != 'RATES':
@@ -672,7 +598,6 @@ _KINETICS_OPTIONS = {'formula', 'm', 'm0', 'parms', 'tol', 'steps', 'step_divide
 
 
 def kineticsBlocks(text):
-    """KINETICS text -> [[rate name or None, lines], ...]."""
     blocks = [[None, []]]
     for physical in str(text).split('\n'):
         for line in physical.split('#', 1)[0].split(';'):
@@ -685,7 +610,6 @@ def kineticsBlocks(text):
 
 
 def kineticsRates(blocks, species):
-    """kineticsSpecies -> {species: rate name}; ValueError if a species has no rate block."""
     names = [name for name, _ in blocks if name is not None]
     rates, missing = {}, []
     for spc in species:
@@ -704,11 +628,6 @@ def kineticsRates(blocks, species):
 
 
 def kineticsText(blocks, amounts, initial=None):
-    """
-    KINETICS text with the amount of each rate of amounts {rate name: moles} written at the end of its block. With its
-    initial amount in initial {rate name: moles} (> 0): '-m0 initial' and '-m amount', so that the rate laws keep
-    M / M0 (surface area) from one step to the next ; otherwise '-m0 amount' (M = M0 at the start of the step).
-    """
     lines = []
     for name, body in blocks:
         lines += body
@@ -722,26 +641,24 @@ def kineticsText(blocks, amounts, initial=None):
 
 
 def speciesToNode(v, ranges, labels):
-    """Counter-charge species of a node, from speciesChargeGeometry."""
-    ranges = np.asarray(ranges, dtype=float)  
-    
+    ranges = np.asarray(ranges, dtype=float)
+
     results = []
-    
+
     mask = (v >= ranges[:, 0]) & (v <= ranges[:, 1])
-    
+
     if np.any(mask):
         idx = np.where(mask)[0][0]
         matched_label =  labels[idx]
     else:
         matched_label = None
-    
+
     results.append(matched_label)
 
     return results
 
 
 def chargeCandidates(label):
-    """Counter-charge candidates of a node, as a list."""
     candidates = label[0] if label else None
     if candidates is None:
         return []
@@ -749,7 +666,6 @@ def chargeCandidates(label):
 
 
 def chargeSpecies(*candidates):
-    """Species carrying the charge in SOLUTION: first candidate of the first non-empty argument."""
     for candidate in candidates:
         if isinstance(candidate, str):
             return candidate
@@ -759,11 +675,6 @@ def chargeSpecies(*candidates):
 
 
 def chargeTarget(centralDict, spc):
-    """
-    Counter-charge species (speciesCharge, speciesChargeGeometry) -> what receives 'charge' in SOLUTION : 'pH' for pH,
-    H or H+ ; a solution master species (Cl, C(+4)) as it is ; a species by its master species ('Cl-' -> 'Cl',
-    'CO3-2' -> 'C(+4)') ; None when it is none of these.
-    """
     if spc is None:
         return None
     if spc in ('ph', 'pH', 'H', 'H+'):
@@ -776,7 +687,6 @@ def chargeTarget(centralDict, spc):
 
 
 def stoichMatrix(centralDict, species):
-    """Stoichiometric matrix species -> primary species, cached in centralDict['stoichPhreeqC']."""
     prims = centralDict['primarySpecies']['total']
     cached = centralDict.get('stoichPhreeqC')
     if (cached is not None and cached.index.tolist() == frames.labels(species)
@@ -797,12 +707,10 @@ def stoichMatrix(centralDict, species):
 
 
 def toPrimarySpecies(tab, stoich):
-    """tab (nodes x species) -> primary species, summed species by species."""
     return pd.DataFrame(primaryColumns(tab, stoich), index=tab.index)
 
 
 def primaryColumns(tab, stoich):
-    """Columns of toPrimarySpecies as {primary species: array}."""
     values = tab.to_numpy()
     coeffs = stoich.to_numpy()
     fast = _primaryColumnsFast(tab, stoich, values, coeffs)
@@ -819,9 +727,6 @@ def primaryColumns(tab, stoich):
 
 
 def primaryColumnsOf(frame, names, stoich):
-    """primaryColumns(frame[names], stoich), stoich being stoichMatrix(centralDict, names): for unique float64 columns
-    of frame holding every name, read from frame itself (the columns of the names, the same values; frame[names] would
-    build a frame of them, ~0.25 ms), otherwise from frame[names]."""
     if (frame.columns.is_unique and frames.allFloat64(frame) and stoich.index.tolist() == frames.labels(names)
             and np.all(frames.indexer(frame.columns, names) >= 0)):
         found = _primaryColumnsFast(frame, stoich, frame.to_numpy(), stoich.to_numpy())
@@ -831,35 +736,25 @@ def primaryColumnsOf(frame, names, stoich):
 
 
 def _primaryColumnsFast(tab, stoich, values, coeffs):
-    """primaryColumns for unique float64 columns of tab holding every species of stoich (None otherwise).
-
-    The loop adds to out[k], from 0.0, the products coeffs[j, k] * column j of every species j with a nonzero
-    coefficient, j ascending. Here every product is computed at once (the same multiplications), ordered by primary
-    species then j (np.nonzero of coeffs.T), and the additions made step by step: at step s, the s-th product of every
-    primary species having more than s terms is added to its sum (primary species sorted by number of terms, so these
-    are the first rows). Each sum receives the same additions in the same order, from the same 0.0: the same values,
-    in a few numpy calls per step instead of two per coefficient."""
     if not (values.dtype == np.float64 and coeffs.dtype == np.float64 and values.ndim == 2 and coeffs.ndim == 2
             and tab.columns.is_unique and frames.allFloat64(tab)):
         return None
     positions = frames.indexer(tab.columns, stoich.index)
     if not np.all(positions >= 0):
-        return None                                 # a missing species: the loop raises its KeyError
+        return None
     n = len(tab)
     if _primarySums is not None and n and coeffs.shape[0] and coeffs.shape[1]:
-        # the same sums in C (_phreeqcRow.primary: the products and additions of the loop, in its order, from 0.0),
-        # without the numpy calls of each step below
         sums = np.zeros((coeffs.shape[1], n))
         try:
             touched = _primarySums(values, np.asarray(positions, dtype=np.int64), coeffs, sums)
         except (TypeError, ValueError, BufferError):
-            touched = None                  # an array the C code does not take: the numpy steps below
+            touched = None
         if touched is not None:
             return {prim: sums[k] if touched[k] else np.zeros(n, dtype=np.int64)
                     for k, prim in enumerate(stoich.columns.tolist())}
-    prims, species = np.nonzero(coeffs.T)           # pairs (k, j): k ascending, then j ascending
+    prims, species = np.nonzero(coeffs.T)
     products = coeffs[species, prims][:, None] * values[:, positions[species]].T
-    lengths = np.bincount(prims, minlength=coeffs.shape[1])    # terms of each primary species (> 0: coeffs.any)
+    lengths = np.bincount(prims, minlength=coeffs.shape[1])
     starts = np.zeros(len(lengths), dtype=np.intp)
     np.cumsum(lengths[:-1], out=starts[1:])
     order = np.argsort(-lengths, kind='stable')
@@ -879,10 +774,6 @@ def _primaryColumnsFast(tab, stoich, values, coeffs):
 
 
 def selectedOutputFrame(results, block=None):
-    """(header, row) of every node -> one DataFrame. A row is a list of values, or the position of the row in `block`
-    (rows of doubles read into it by selectedOutputRow): when every row is there, the frame is built from the block
-    (the array np.array(rows) built, same values, same layout); otherwise from the rows as lists (block rows as
-    their tolist(), the lists selectedOutputRow returned before)."""
     header = results[0][0]
     if block is not None and all(h is header and type(row) is int for h, row in results):
         values = block[:len(results)]
@@ -903,21 +794,16 @@ def selectedOutputFrame(results, block=None):
 
 
 def _floatFrame(df):
-    """Whether df has unique column names and float64 columns only."""
     return df.columns.is_unique and frames.allFloat64(df)
 
 
 def _cellValues(array):
-    """float64 / int64 column -> list of Python numbers (same text in the scripts, faster to read and format)."""
     if isinstance(array, np.ndarray) and array.ndim == 1 and array.dtype in (np.float64, np.int64):
         return array.tolist()
     return array
 
 
 class _LazyColumns(dict):
-    """{column: _cellValues(array)}, each column converted at its first use (most columns of a call are never read by
-    the scripts): the same lists, the same KeyError for a missing column."""
-
     def __init__(self, arrays):
         super().__init__()
         self._arrays = arrays
@@ -934,8 +820,6 @@ class _LazyColumns(dict):
 
 
 class _Cells:
-    """cells[index, column]: the DataFrame.loc value (Python number for float64 / int64 columns), read from the columns.
-    cache: lines of the node scripts built once per call from these columns (speciationPhreeqC)."""
     def __init__(self, df, columns=None):
         self.cache = {}
         self.rows = {label: i for i, label in enumerate(df.index)}
@@ -950,13 +834,11 @@ class _Cells:
             else:
                 arrays = {c: df[c].to_numpy() for c in df.columns.tolist()}
         self.values = _LazyColumns(arrays)
-        # float64 columns (their values are Python floats in self.values): their texts can be written at once
+
         self.arrays = {c: v for c, v in arrays.items()
                        if isinstance(v, np.ndarray) and v.ndim == 1 and v.dtype == np.float64}
 
     def texts(self, column):
-        """[f"{v}" for v in the values of the column] for a float64 column (_floatText: the same text, faster), None
-        for another column or without _floatText."""
         array = self.arrays.get(column) if _floatText is not None else None
         return _floatText.texts(array) if array is not None else None
 
@@ -969,10 +851,6 @@ class _Cells:
 
 
 def _nodeLines(cells, key, names, pieces):
-    """Lines of `names` in the node scripts of a call: [(name, column, texts, head, end)], built once per cells and key.
-    column: the values of the name in cells (the list cells[index, name] reads, None without column), texts: their
-    texts f"{value}" (cells.texts, None if not written at once), head and end: the constant parts of the line,
-    pieces(name), around the amount of the node."""
     found = cells.cache.get(key)
     if found is None:
         found = cells.cache[key] = [(name, cells.values.get(name), cells.texts(name)) + tuple(pieces(name))
@@ -981,10 +859,6 @@ def _nodeLines(cells, key, names, pieces):
 
 
 def _nodeBlocks(cells, key, names, pieces, cut, skipMissing=False):
-    """The lines of `names` (_nodeLines) of every row of cells at once, built once per call: [text of row 0, ...], the
-    text of a row being, name after name, head + f"{amount}" + end where its amount > cut ('' elsewhere), what the
-    node loop appends line by line. None when a name has no float64 column with its texts or no constant pieces: the
-    lines are then written node by node. skipMissing: a name without column is left out (EXCHANGE), as in the loop."""
     found = cells.cache.get(('blocks', key), False)
     if found is not False:
         return found
@@ -1007,21 +881,16 @@ def _nodeBlocks(cells, key, names, pieces, cut, skipMissing=False):
 
 
 def _sectionBlocks(direct, cells, key, names, pieces, cut, skipMissing=False):
-    """_nodeBlocks, None when the script is written direct (amount by amount, see _sectionLines)."""
     return None if direct else _nodeBlocks(cells, key, names, pieces, cut, skipMissing)
 
 
 def _sectionLines(direct, cells, key, names, pieces):
-    """_nodeLines; direct: the same lines without the texts of the columns (None: each amount written by the f-string of
-    the line, the text _floatText gives) and without building them for the whole call (cells.cache left as it is)."""
     if not direct:
         return _nodeLines(cells, key, names, pieces)
     return [(name, cells.values.get(name), None) + tuple(pieces(name)) for name in names]
 
 
 def _valueReader(phreeqc):
-    """(GetSelectedOutputValue without ctypes argument conversion, its VAR, pointer to the VAR, address of the function)
-    of the IPhreeqc instance."""
     reader = getattr(phreeqc, '_pycteValueReader', None)
     if reader is None:
         getValue = phreeqc._get_value
@@ -1032,9 +901,6 @@ def _valueReader(phreeqc):
 
 
 def runNode(phreeqc, script, tail, body=False):
-    """run_string of a node script ending with `tail` (USER_PUNCH / SELECTED_OUTPUT ... END): the IPhreeqc instance keeps
-    these definitions, so they are sent again only when they change or after a failed run. body: `script` is the node
-    script without its tail (the same text is run: body + tail, or body + END when the instance has the tail)."""
     if body:
         text = script + "\nEND\n" if getattr(phreeqc, '_pycteTail', None) == tail else script + tail
     elif getattr(phreeqc, '_pycteTail', None) == tail and script.endswith(tail):
@@ -1047,9 +913,6 @@ def runNode(phreeqc, script, tail, body=False):
 
 
 def _rowBuffers(phreeqc, ncols):
-    """ncols VAR structures of the instance (one per column), a pointer to each and a numpy view of their type and
-    double value: a row is read into them, then converted at once instead of value by value. Last: address of the
-    first VAR and size of a VAR (for _phreeqcRow)."""
     buffers = getattr(phreeqc, '_pycteRowBuffers', None)
     if buffers is None or buffers[0] != ncols:
         varType = type(phreeqc.var)
@@ -1059,7 +922,7 @@ def _rowBuffers(phreeqc, ncols):
         layout = np.dtype({'names': ['type', 'value'], 'formats': [np.intc, np.float64],
                            'offsets': [varType.type.offset, varType.value.offset], 'itemsize': size})
         view = np.frombuffer(memoryview(array).cast('B'), dtype=layout)
-        allDoubles = np.full(ncols, 3, dtype=np.intc).tobytes()        # type of every VAR holding a double (TT_DOUBLE)
+        allDoubles = np.full(ncols, 3, dtype=np.intc).tobytes()
         buffers = (ncols, array, list(enumerate(pointers)), view['type'], view['value'], allDoubles,
                    ctypes.addressof(array), size)
         phreeqc._pycteRowBuffers = buffers
@@ -1067,12 +930,6 @@ def _rowBuffers(phreeqc, ncols):
 
 
 def selectedOutputRow(phreeqc, row, ncols, out=None):
-    """Selected output row `row` of the IPhreeqc instance. Each value is read into its own VAR, then the row is
-    converted at once when every value is a double (the usual case); otherwise, or on an error code, the row is read
-    again value by value (selectedOutputValues: same values, same errors). The values are read by _phreeqcRow (the
-    loop below, in C: ~0.07 ms less per node on CementClayInterface), or by the loop below without it.
-    out: float64 array of ncols values receiving a row of doubles (None returned), instead of its list (the doubles
-    copied as they are, no Python float made per value)."""
     reader = _valueReader(phreeqc)
     _, _, pointers, types, values, allDoubles, address, size = _rowBuffers(phreeqc, ncols)
     id_ = phreeqc.id_
@@ -1093,7 +950,6 @@ def selectedOutputRow(phreeqc, row, ncols, out=None):
 
 
 def selectedOutputValues(phreeqc, row, ncols):
-    """Selected output row `row` of the IPhreeqc instance, value by value."""
     getValue, var, pointer, _ = _valueReader(phreeqc)
     id_, value = phreeqc.id_, var.value
     out = []
@@ -1117,11 +973,6 @@ def selectedOutputValues(phreeqc, row, ncols):
 
 
 class _ScriptBuilder:
-    """A thread writing the script of the next node of speciationPhreeqC while the IPhreeqc instance runs the current
-    one (run_string, a ctypes call, releases the GIL): a job is a function returning the script; its result, or the
-    exception it raised, is given back in the order of the jobs. It runs Python code only (no call of IPhreeqc), while
-    the thread that gave the job waits in run_string."""
-
     def __init__(self):
         self._jobs, self._done = queue.SimpleQueue(), queue.SimpleQueue()
         self.thread = threading.Thread(target=self._loop, name='pycte-phreeqc-scripts', daemon=True)
@@ -1134,15 +985,13 @@ class _ScriptBuilder:
                 return
             try:
                 self._done.put((True, job()))
-            except BaseException as error:          # given back: the script is then written again by the loop
+            except BaseException as error:
                 self._done.put((False, error))
 
     def submit(self, job):
         self._jobs.put(job)
 
     def result(self):
-        """(True, script) or (False, the exception raised) of the oldest job not given back yet (waits for it); (False,
-        None) if the thread has stopped without giving it back (the caller then writes the scripts itself)."""
         while True:
             try:
                 return self._done.get(timeout=1.0)
@@ -1154,14 +1003,12 @@ class _ScriptBuilder:
         self._jobs.put(None)
 
 
-_builders = {}                      # thread ident -> its _ScriptBuilder (the main thread, the threads of the blocks)
+_builders = {}
 _buildersLock = threading.Lock()
-_AHEAD_NODES = 8                    # scripts written ahead per job of the _ScriptBuilder (0: every node script written
-                                    # in the node loop, as before)
+_AHEAD_NODES = 8
 
 
 def _scriptBuilder():
-    """_ScriptBuilder of the calling thread (made at its first use, kept from one call to the next)."""
     key = threading.get_ident()
     with _buildersLock:
         builder = _builders.get(key)
@@ -1171,7 +1018,6 @@ def _scriptBuilder():
 
 
 def _stopScriptBuilders():
-    """The threads of the _ScriptBuilders stopped (resetPhreeqC)."""
     with _buildersLock:
         for builder in _builders.values():
             builder.stop()
@@ -1179,7 +1025,6 @@ def _stopScriptBuilders():
 
 
 def _kineticsSettings(centralDict):
-    """(kinetic phases, KINETICS blocks, {species: rate name}) of speciationPhreeqC: from the settings only."""
     kineticPhases = ([s for s in (centralDict['kineticsSpecies'] or []) if s in centralDict['primarySpecies']['phases']]
                      if centralDict['kinetics'] else [])
     kinBlocks = kineticsBlocks(centralDict['kinetics']) if centralDict['kinetics'] and centralDict['kineticsSpecies'] else None
@@ -1188,22 +1033,20 @@ def _kineticsSettings(centralDict):
 
 
 def _solutionSettings(primary):
-    """(solution primary species written in SOLUTION, the same as a set) of speciationPhreeqC."""
     excludedSolution = set(primary['primarySpeciesPhantom'] + ['H', 'O', 'H2O'])
     solutionPrim = [s for s in primary['solution'] if s not in excludedSolution]
     return solutionPrim, set(solutionPrim)
 
 
 def _equilibriumSettings(centralDict, phasesPrim, kineticPhases):
-    """(EQUILIBRIUM_PHASES header or None, equilibrium phases) of speciationPhreeqC: from the settings only."""
     fixed = fixedPhaseSpecs(centralDict.get('fixedPhases'))
     equilibriumHeader = None
     if centralDict['fixpH'] or fixed or phasesPrim:
         equilibriumHeader = "\nEQUILIBRIUM_PHASES 1\n"
         if centralDict['fixpH'] and 'Fix_ph' not in [f[0] for f in fixed]:
             equilibriumHeader += f"Fix_ph {centralDict['fixpH']}\n"
-        # pseudo-phases of fixedPhases, rewritten at every call (never saved) : the reservoir of reactant is
-        # the same at every step and the target SI is held, as Fix_H+ / Fix_pe in a PhreeqC TRANSPORT
+
+
         for name, si, reactant, amount, _ in fixed:
             equilibriumHeader += f"{name} {si} {reactant + ' ' if reactant else ''}{amount}\n"
     equilibriumPhases = [p for p in phasesPrim if p not in kineticPhases]
@@ -1211,8 +1054,6 @@ def _equilibriumSettings(centralDict, phasesPrim, kineticPhases):
 
 
 def _tailText(centralDict, crossSpc, mctTotals, phasesPrim, kineticPhases, kineticsRan):
-    """USER_PUNCH and SELECTED_OUTPUT ending the node scripts of speciationPhreeqC: from the settings only (and whether
-    the kinetics run at this call)."""
     tail = ""
     if crossSpc:
         punchNames = list(crossSpc['output'])
@@ -1257,12 +1098,10 @@ def _tailText(centralDict, crossSpc, mctTotals, phasesPrim, kineticPhases, kinet
 
 
 def speciationPhreeqC(centralDict, commMtrxPart, beforeTrsptMtrx, block=None):
-    """Speciation of the nodes of commMtrxPart, on the IPhreeqc instance of the process (global phreeqc), or on that
-    of `block` (a block of nodes computed in a thread, _Block), created and loaded here at its first call."""
     global phreeqc
     ref = time.perf_counter()
-    
-    # instance loaded during the set-up (takeIPhreeqc), otherwise made and loaded here
+
+
     if block is None:
         if phreeqc is None:
             phreeqc = takeIPhreeqc(centralDict)
@@ -1277,18 +1116,17 @@ def speciationPhreeqC(centralDict, commMtrxPart, beforeTrsptMtrx, block=None):
                 block.solver = newIPhreeqc()
                 loadDatabase(block.solver, centralDict)
         solver, seen = block.solver, block.seen
-    
+
     initWorker = time.perf_counter() - ref
 
     mctTotals = centralDict.get('mctTotals') if centralDict.get('MultiCompoundTransport') else None
-    # values derived from the settings only, the same at every call: built once per run (frames.constant), only read
+
     kineticPhases, kinBlocks, kinRates = frames.constant(
         'phreeqcKinetics', (centralDict['kinetics'], centralDict['kineticsSpecies'],
                             centralDict['primarySpecies']['phases']), lambda: _kineticsSettings(centralDict))
     kineticsRan = bool(centralDict['kinetics']) and centralDict['dtStep'] > 0
 
-    # initial amounts of the kinetic reactants (engine.py), the M0 of the rate laws ; nodes it does not know (another
-    # grid) keep M0 = current amount
+
     kinInitial = centralDict.get('kineticsM0')
 
     def kineticsScript(amountCells):
@@ -1317,20 +1155,16 @@ def speciationPhreeqC(centralDict, commMtrxPart, beforeTrsptMtrx, block=None):
     pressureName = cmdToNameInput.get('pressure')
 
     def temperature(cells):
-        '''Temperature of the node in °C, the unit of PhreeqC: tk column or tempDefault, both in K.'''
         if tkName:
             return cells[index, tkName] - 273.15
         return centralDict['tempDefault'] - 273.15
 
     def pe(cells):
-        '''pe of the node: pe column, or Eh converted.'''
         if peName:
             return cells[index, peName]
         return cells[index, ehName] / (crossDependenciesManager.EH_PER_PE_K * (temperature(cells) + 273.15))
 
     def cellText(cells, name):
-        '''cells[index, name] in a script: its text f"{value}" when the float64 column is written at once (cells.texts),
-        else the value itself (the same text in the f-string)'''
         texts = cells.cache.get(('text', name), False)
         if texts is False:
             texts = cells.cache[('text', name)] = cells.texts(name)
@@ -1338,11 +1172,9 @@ def speciationPhreeqC(centralDict, commMtrxPart, beforeTrsptMtrx, block=None):
         return texts[row] if row is not None else cells[index, name]
 
     def peText(cells):
-        '''pe(cells) in a script (its text for a pe column, see cellText)'''
         return cellText(cells, peName) if peName else pe(cells)
 
     def pressure(cells):
-        '''-pressure line (atm) of the node, '' without pressure column.'''
         return f"-pressure {cells[index, pressureName] / crossDependenciesManager.ATM}\n" if pressureName else ""
 
     primary = centralDict['primarySpecies']
@@ -1353,8 +1185,8 @@ def speciationPhreeqC(centralDict, commMtrxPart, beforeTrsptMtrx, block=None):
     cutSolution, cutPhases, cutSurface, cutExchange = (cutoffs['solution'], cutoffs['phases'], cutoffs['surface'],
                                                        cutoffs['exchange'])
     preliminary = centralDict['preliminaryEquilibrium']
-    # solMod: SURFACE is rebuilt from its numbers of sites (master form) ; the charge of the surface species, minus that
-    # of their sites in master form, goes back to the solution with the coupled charge balance (as in rmphreeqc.py)
+
+
     surfaceColumns = {}
     if centralDict['solMod'] and hasCB and surfacesPrim:
         try:
@@ -1364,23 +1196,21 @@ def speciationPhreeqC(centralDict, commMtrxPart, beforeTrsptMtrx, block=None):
         surfaceColumns = rmphreeqc._surfaceColumns(centralDict, centralDict['systemSpecies'])[1]
 
     def surfaceCharge(cells, primCells):
-        '''charge of the surface species of the node minus that of their sites, where SURFACE defines the sites'''
         charge = 0.0
         for s, (sites, z, siteZ) in surfaceColumns.items():
             amount = cells[index, s]
             charge += amount * z - (amount * siteZ if all(primCells[index, m] > cutSurface for m in sites) else 0.0)
         return charge
     molesWater = centralDict.get('molesStorage') and centralDict.get('cellWaterMass') is not None
-    # water coupled: an H2O column, or the H and O totals (MultiCompoundTransport), which already hold the water
+
     waterCoupled = 'H2O' in commMtrxPart.columns or {'H', 'O'} <= set(commMtrxPart.columns)
 
-    # preliminaryEquilibrium: the kinetics run in the second simulation only (with the solution after transport)
+
     kineticsBefore = (bool(centralDict['kinetics']) and not centralDict['solMod'] and not preliminary
                       and centralDict['dtStep'] > 0)
     kineticsAfter = bool(centralDict['kinetics']) and centralDict['dtStep'] > 0
     stepText = ""
     if kineticsAfter:
-        # in seconds: PhreeqC does not know every timeUnit ('-step 2 a' would be 2 s)
         stepText = f'\n-step {timeUnits.toSeconds(centralDict["dtStep"], centralDict["timeUnit"])}\n'
         if centralDict['step_divide']:
             stepText += f"-step_divide {centralDict['step_divide']}\n"
@@ -1390,11 +1220,8 @@ def speciationPhreeqC(centralDict, commMtrxPart, beforeTrsptMtrx, block=None):
         lambda: _equilibriumSettings(centralDict, phasesPrim, kineticPhases))
     SI, reversibility = centralDict['SI'], centralDict['mineralReversibility']
 
-    # constant parts (head, end) of the line of a name in the node scripts, the amount between them: the same text as
-    # the f-strings of each line (each field formatted on its own); (None, None): line written as before
+
     def phasePieces(phase):
-        '''f"\t{phase} {SI[phase]} {amount}  {reversibility[phase]}\n", for SI and mineralReversibility given as dicts
-        holding the phase (no lookup that could fail or change them before the amount is known)'''
         try:
             if type(SI) is dict and type(reversibility) is dict and phase in SI and phase in reversibility:
                 return f"\t{phase} {SI[phase]} ", f"  {reversibility[phase]}\n"
@@ -1403,17 +1230,12 @@ def speciationPhreeqC(centralDict, commMtrxPart, beforeTrsptMtrx, block=None):
         return None, None
 
     def surfacePieces(surface):
-        '''f"\t{surface} {amount} 100 1 \n"'''
         return f"\t{surface} ", " 100 1 \n"
 
     def linePieces(name):
-        '''f"\t{name} {amount}\n"'''
         return f"\t{name} ", "\n"
 
-    # preliminaryEquilibrium: the second simulation (solution after transport) uses the reactants as the first one defines
-    # them (equilibrium phases with their amounts, exchanger and surface equilibrated with the solution before
-    # transport). The batch reaction of the first simulation is not kept: its mass transfer would reach the reactants
-    # but not the solution after transport (mass created when the state before transport is not at equilibrium)
+
     useText = ""
     if equilibriumHeader is not None: useText += "use equilibrium_phases 1\n"
     if surfacesPrim: useText += "use surface 1\n"
@@ -1427,23 +1249,18 @@ def speciationPhreeqC(centralDict, commMtrxPart, beforeTrsptMtrx, block=None):
 
     def nodeSpeciation(commMtrxPart,commMtrx_primSpecies,spcChargeDefaut,spcChargeGeom,speciationCharge,solMod,currentPrimSpecies,
                        withTail=True, direct=False):
-        # direct: the lines of the sections written amount by amount (_sectionLines, the same text), the texts of the
-        # whole columns and the blocks of every node not built here (the first node of a call: the _ScriptBuilder
-        # builds them while IPhreeqc runs it)
-        # species carrying the charge balance: first candidate of the node (speciesChargeGeometry), else of speciesCharge,
-        # as written in SOLUTION ('pH' or a master species, see chargeTarget)
+
+
         chargeSpc = chargeTarget(centralDict, chargeSpecies(spcChargeGeom, spcChargeDefaut))
         chargeOnPH = speciationCharge and chargeSpc == 'pH'
 
         def pHText(cells):
-            '''pH line of SOLUTION, 'charge' on that line (PhreeqC syntax: pH 7 charge), from pHdefault when the pH is
-            not coupled'''
             if hasPH:
                 return f"\tpH {cellText(cells, phName)}" + ("\tcharge\n" if chargeOnPH else "\n")
             return f"\tpH {centralDict['pHdefault']}\tcharge\n" if chargeOnPH else ""
-        scriptMain =f"# node n°{index}\n"     # a comment: bare text before the first keyword is 'Unknown input' to PhreeqC
-        # molesStorage: initial guess set to the water mass computed at the previous step (kg); SOLUTION_MODIFY recomputes it
-        # from the O balance, the guess is only the starting point of the iterations
+        scriptMain =f"# node #{index}\n"
+
+
         if molesWater:
             water = centralDict['cellWaterMass'][index]
         elif centralDict['water']:
@@ -1455,10 +1272,7 @@ def speciationPhreeqC(centralDict, commMtrxPart, beforeTrsptMtrx, block=None):
             scriptMain += kineticsScript(commMtrx_primSpecies)
             scriptMain += stepText
 
-        # amounts of the node read from the columns of the cells (cells[index, name] as before when the column or the
-        # node is not there: same value, same error), with their text f"{amount}" written at once for the column
-        # (_nodeLines), lines with their constant parts built once per call; the lines of a whole section, for every
-        # node, built once per call when each name has its float64 column (_nodeBlocks: the same text)
+
         primRow = commMtrx_primSpecies.rows.get(index)
         if equilibriumHeader is not None:
             scriptMain += equilibriumHeader
@@ -1485,7 +1299,7 @@ def speciationPhreeqC(centralDict, commMtrxPart, beforeTrsptMtrx, block=None):
                       if primRow is not None else None)
             if blocks is not None:
                 scriptMain += blocks[primRow]
-                edl = blocks[primRow] != ''             # a surface line written (its head is not empty)
+                edl = blocks[primRow] != ''
             else:
                 edl = False
                 for surface, column, texts, head, end in _sectionLines(direct, commMtrx_primSpecies, 'surface', surfacesPrim,
@@ -1507,7 +1321,7 @@ def speciationPhreeqC(centralDict, commMtrxPart, beforeTrsptMtrx, block=None):
             scriptMain +="\nEXCHANGE 1\n"
             if preliminary: scriptMain += "equilibrate with solution 1\n"
 
-            # a name without column (exchange not in commMtrx_primSpecies) is left out, as before
+
             blocks = (_sectionBlocks(direct, commMtrx_primSpecies, 'exchange', exchangesPrim, linePieces, cutExchange, True)
                       if primRow is not None else None)
             if blocks is not None:
@@ -1527,12 +1341,10 @@ def speciationPhreeqC(centralDict, commMtrxPart, beforeTrsptMtrx, block=None):
 
         if solMod:
             if preliminary:
-
-                scriptMain +=f"\nSOLUTION 1 #node n°{index}\n-units mol/kgw\ntemp {temperature(beforeCells)}\n{pressure(beforeCells)}"
+                scriptMain +=f"\nSOLUTION 1 #node #{index}\n-units mol/kgw\ntemp {temperature(beforeCells)}\n{pressure(beforeCells)}"
                 if 'H2O' in commMtrx_primSpecies:
                     scriptMain += f"-water {beforeCells[index,'H2O']*18.015/1000}\n"
                 else:
-
                     scriptMain += "-water 1\n"
 
                 if crossSpc:
@@ -1553,10 +1365,8 @@ def speciationPhreeqC(centralDict, commMtrxPart, beforeTrsptMtrx, block=None):
                 scriptMain += "\n"
 
                 if centralDict['supplementarySolution'] : scriptMain += centralDict['supplementarySolution'] + '\n'
-                # no RUN_CELLS here: cell 1 keeps the reactants as defined above (see useText), RUN_CELLS below
-                # reacts them with the solution after transport. SOLUTION 1 is defined again, empty, as without
-                # preliminaryEquilibrium: SOLUTION_MODIFY 1 replaces totals of a new solution only (on the solution
-                # above, '-totals C(+4)' would be added to its C(4): carbon doubled)
+
+
                 scriptMain += f"\nend\nSOLUTION 1\n-units mmol/kgw\n-water {water}\nEND\n"
             else:
                 currentPrimSpecies = commMtrx_primSpecies
@@ -1577,7 +1387,7 @@ def speciationPhreeqC(centralDict, commMtrxPart, beforeTrsptMtrx, block=None):
 
             scriptMain += "\nSOLUTION_MODIFY 1\n"
 
-            # pH, pe, charge balance: the columns coupled by crossDependencies (any alias), each one on its own
+
             if hasPH:
                 scriptMain += f"\npH {cellText(commMtrxPart, phName)}"
             if hasPe:
@@ -1585,11 +1395,10 @@ def speciationPhreeqC(centralDict, commMtrxPart, beforeTrsptMtrx, block=None):
             if hasPH or hasPe:
                 scriptMain += "\n"
 
-            # temperature of the node (the solution above is created at 25 °C)
+
             scriptMain += f"-temp {temperature(commMtrxPart)}\n{pressure(commMtrxPart)}"
-            # H and O of the water: coupled (H2O column, or H and O totals, then H2O is 0 here), otherwise the water of
-            # the node (kg, as in SOLUTION 1 above). Without it the totals held only the H and O of the solutes (2e-7
-            # In fact, please phreeqcRM, that is simpler for pe and pH transport. 
+
+
             waterMoles = currentPrimSpecies[index,'H2O'] if waterCoupled else water * WATER_MOLES_PER_KG
             scriptMain += f"-total_h {waterMoles*2 + currentPrimSpecies[index,'H'] }\n"
             scriptMain += f"-total_o {waterMoles + currentPrimSpecies[index,'O'] }\n"
@@ -1620,11 +1429,11 @@ def speciationPhreeqC(centralDict, commMtrxPart, beforeTrsptMtrx, block=None):
                     if amount > cutSolution:
                         scriptMain += f"{head}{text}{end}"
 
-            # RUN_CELLS reacts the reactants of cell 1 (USE is ignored), with preliminaryEquilibrium those defined above
+
             scriptMain +="\nRUN_CELLS\n-cells 1\n"
 
         else:
-            scriptMain +=f"""\nSOLUTION 1 #node n°{index}
+            scriptMain +=f"""\nSOLUTION 1 #node #{index}
 -units mol/kgw
 -water {water}
 -temp {temperature(beforeCells) if preliminary else temperature(commMtrxPart)}
@@ -1636,7 +1445,7 @@ def speciationPhreeqC(centralDict, commMtrxPart, beforeTrsptMtrx, block=None):
                 scriptMain += f"\tpe {peText(cells)}\n"
             scriptMain += pHText(cells)
             scriptMain += "\n"
-            # lines ended by "\n" (linePieces), but that of the charge species (speciationCharge), ended by "\tcharge\n"
+
             chargeLine = bool(speciationCharge) and chargeSpc in solutionSet
             blocks = (_sectionBlocks(direct, commMtrx_primSpecies, 'solution', solutionPrim, linePieces, cutSolution)
                       if primRow is not None and not chargeLine else None)
@@ -1684,7 +1493,7 @@ def speciationPhreeqC(centralDict, commMtrxPart, beforeTrsptMtrx, block=None):
                     scriptMain += kineticsScript(commMtrx_primSpecies)
                     scriptMain += stepText
 
-        # withTail False: the script without its tail, run by runNode(..., body=True) (the same text is run)
+
         return scriptMain + tail if withTail else scriptMain
 
     warnings = 0
@@ -1716,10 +1525,7 @@ def speciationPhreeqC(centralDict, commMtrxPart, beforeTrsptMtrx, block=None):
     header = None
     block, filled, blockAddress = None, 0, 0
 
-    # columns of the selected output read after the node loop: speciation columns, crossDependencies, kinetic
-    # reactants, water mass. At a step without speciation output, only the columns of these names are read from
-    # IPhreeqc (_readColumns, not the d_<phase> of -equilibrium_phases ...: the frame of the selected output is not
-    # written then), the others at every step. rowNames: the names of the columns of the rows read
+
     speciationColumns  = []
     phasesSet, excludedSet = set(centralDict['primarySpecies']['phases']), set(excluded)
     if mctTotals:
@@ -1734,15 +1540,10 @@ def speciationPhreeqC(centralDict, commMtrxPart, beforeTrsptMtrx, block=None):
         if centralDict.get('molesStorage'):
             needed.add('mass_H2O')
     columns, rowNames, fullRow = None, None, None
-    # speciesChargeGeometry = [(node range, counter-charge species), ...]: species of each range, in the order of the ranges
+
     geometrySpecies = [spc for _, spc in centralDict['speciesChargeGeometry'] or []]
 
-    # the scripts of the next nodes (up to _AHEAD_NODES) are written by a thread (_ScriptBuilder) while IPhreeqc runs
-    # the current node: the same function (nodeSpeciation, which reads the cells and the settings only) on the same
-    # values, so the same text; every call of IPhreeqc stays in this thread, in the same order. The job sets `index`
-    # (read by the helpers of nodeSpeciation) to the node it writes, this thread sets it back once the job is done; both
-    # never run together (this thread is in run_string meanwhile, and waits for the job before going on). A script whose
-    # writing raised is written again in the loop (the same error, at the same place), the next ones too
+
     nodes = list(commMtrxPart.index)
 
     def nextScripts(first, last):
@@ -1761,18 +1562,16 @@ def speciationPhreeqC(centralDict, commMtrxPart, beforeTrsptMtrx, block=None):
         return written
 
     builder = _scriptBuilder() if _AHEAD_NODES > 0 and len(nodes) > 1 else None
-    ahead = {}                      # position -> script of the node, written by the builder
+    ahead = {}
     for position, index in enumerate(nodes):
         if abort : break
-        # counter-charge candidates of this node (speciesChargeGeometry); none: speciesCharge applies
+
         if centralDict['chargeGeometryCells']: cellChargeCandidates = chargeCandidates(speciesToNode(index, centralDict['chargeGeometryCells'], geometrySpecies))
         else: cellChargeCandidates = []
 
         try:
             script = ahead.pop(position, None)
             if script is None:
-                # the first node written direct: the lines of every node (_nodeBlocks) are built by the builder, with
-                # the next scripts, while IPhreeqc runs it
                 script = nodeSpeciation(partCells, primCells, centralDict['speciesCharge'],cellChargeCandidates, centralDict['speciationCharge'],centralDict['solMod'],currentCells,
                                         withTail=False, direct=builder is not None and position == 0)
             building = builder is not None and position + 1 < len(nodes) and position + 1 not in ahead
@@ -1792,8 +1591,8 @@ def speciationPhreeqC(centralDict, commMtrxPart, beforeTrsptMtrx, block=None):
                         ahead.update(written)
             calcTime += elapsed
         except Exception as e:
-            where = f"PhreeqC : node n°{index}, time step n°{centralDict['lStep']+1}, t={centralDict['tStep']}{centralDict['timeUnit']}, PID={os.getpid()} :"
-            # counter-charge candidates of the node (speciesChargeGeometry), else speciesCharge; the first one has failed
+            where = f"PhreeqC : node #{index}, time step #{centralDict['lStep']+1}, t={centralDict['tStep']}{centralDict['timeUnit']}, PID={os.getpid()} :"
+
             candidates = ((cellChargeCandidates or list(centralDict['speciesCharge'] or []))
                           if centralDict['speciationCharge'] else [])
             kind = "geometrical dependent counter-balance" if cellChargeCandidates else "counter-balance"
@@ -1820,7 +1619,7 @@ def speciationPhreeqC(centralDict, commMtrxPart, beforeTrsptMtrx, block=None):
                 except Exception as r:
                     scriptWarnings += f"{where} {r}\n"
 
-            # no candidate left (or none at all): the node cannot be computed
+
             if not solved:
                 if tried is None:
                     warnings += 1
@@ -1832,19 +1631,17 @@ def speciationPhreeqC(centralDict, commMtrxPart, beforeTrsptMtrx, block=None):
                 print('\nSpeciation batch aborted. See warning.log file.', end = '')
                 abort = True
 
-        # after the run of the node: its warnings, the row and column counts of the selected output and its last row
-        # (into the block, header known) asked in one call (_phreeqcRow.after: the same calls of IPhreeqc in the same
-        # order), otherwise call by call; status None: counts not asked yet, 0: row read into block[filled]
+
         status = None
         if not abort and _afterReader is not None:
             text, nrows, ncols, status = _afterRun(solver, header, block, filled, blockAddress, columns)
-        # non-fatal PhreeqC warnings (an element unknown to the database set to 0, ...), each kind once per run (an
-        # empty text gives none)
+
+
         if not abort and (status is None or text):
             for line in newWarnings(text if status is not None else warningText(solver), centralDict.get('phreeqcRun'),
                                     seen):
                 warnings += 1
-                scriptWarnings += (f"PhreeqC : node n°{index}, time step n°{centralDict['lStep']+1}, t={centralDict['tStep']}"
+                scriptWarnings += (f"PhreeqC : node #{index}, time step #{centralDict['lStep']+1}, t={centralDict['tStep']}"
                                    f"{centralDict['timeUnit']}, PID={os.getpid()} : {line} (warning of this kind written "
                                    "once per run)\n")
 
@@ -1857,9 +1654,6 @@ def speciationPhreeqC(centralDict, commMtrxPart, beforeTrsptMtrx, block=None):
             if status is None:
                 ncols = solver.column_count
             if header is None or ncols != len(header):
-                # the headings follow from the SELECTED_OUTPUT / USER_PUNCH definitions (tail) only: kept on the
-                # instance while its last run used these definitions (runNode sets _pycteTail after a run without
-                # error) and gave as many columns, read again otherwise
                 known = getattr(solver, '_pycteHeader', None)
                 if (known is not None and known[0] == tail and known[1] == ncols
                         and getattr(solver, '_pycteTail', None) == tail):
@@ -1870,20 +1664,17 @@ def speciationPhreeqC(centralDict, commMtrxPart, beforeTrsptMtrx, block=None):
                         solver._pycteHeader = (tail, ncols, header)
                 columns = _readColumns(header, needed)
                 rowNames = header if columns is None else columns[3]
-            # rows of doubles read into the block (one row per node), the others as lists
+
             width = len(rowNames)
             if block is None:
                 block = np.empty((len(commMtrxPart.index), width))
                 blockAddress = block.ctypes.data
             target = block[filled] if block.shape[1] == width and filled < len(block) else None
             if status in (2, 3):
-                # read by _phreeqcRow.after: a value that is not a double, or an error code; read value by value, as
-                # selectedOutputRow reads it then
                 row = selectedOutputValues(solver, nrows - 1, ncols)
             elif columns is None:
                 row = selectedOutputRow(solver, nrows - 1, ncols, target)
             else:
-                # row not read by _phreeqcRow.after (header just known): read whole, then its columns taken
                 if fullRow is None or len(fullRow) != ncols:
                     fullRow = np.empty(ncols)
                 row = selectedOutputRow(solver, nrows - 1, ncols, fullRow if target is not None else None)
@@ -1898,8 +1689,8 @@ def speciationPhreeqC(centralDict, commMtrxPart, beforeTrsptMtrx, block=None):
                 results.append((rowNames, row))
         elif not nrows:
             warnings += 1
-            scriptWarnings +=f"PhreeqC : node n°{index}, time step n°{centralDict['lStep']+1}, t={centralDict['tStep']}{centralDict['timeUnit']}, PID={os.getpid()} : no PhreeqC ouput ...\n"
-            scriptWarnings +=f"PhreeqC : node n°{index}, time step n°{centralDict['lStep']+1}, t={centralDict['tStep']}{centralDict['timeUnit']}, PID={os.getpid()} : aborted PhreeqC batch :\n"
+            scriptWarnings +=f"PhreeqC : node #{index}, time step #{centralDict['lStep']+1}, t={centralDict['tStep']}{centralDict['timeUnit']}, PID={os.getpid()} : no PhreeqC ouput ...\n"
+            scriptWarnings +=f"PhreeqC : node #{index}, time step #{centralDict['lStep']+1}, t={centralDict['tStep']}{centralDict['timeUnit']}, PID={os.getpid()} : aborted PhreeqC batch :\n"
             scriptWarnings += nodeSpeciation(partCells, primCells, None, None, centralDict['speciationCharge'], centralDict['solMod'],currentCells)
             abort = True
 
@@ -1909,14 +1700,13 @@ def speciationPhreeqC(centralDict, commMtrxPart, beforeTrsptMtrx, block=None):
         phreeqcOutput = selectedOutputFrame(results, block)
         phreeqcOutput.index = commMtrxPart.index
 
-        # speciationColumns, crossOut: before the node loop
+
         crossIn = centralDict['crossDependencies']['speciation']['input']
         crossTrspt = centralDict['crossDependencies']['transport']['total']
         comm = centralDict['commMtrx']
         coupledVariables = list(centralDict['coupledVariables'])
-        # nodes of commMtrx read for the crossDependencies: all of them, or (block of nodes of a worker process, whose
-        # commMtrx holds every node) the rows of this block, found by label as the frame of the columns below aligns
-        # them (both indexes unique, every label found: the same values)
+
+
         sameNodes = comm.index.equals(phreeqcOutput.index)
         rows = None
         if not sameNodes and comm.index.is_unique and phreeqcOutput.index.is_unique:
@@ -1930,9 +1720,8 @@ def speciationPhreeqC(centralDict, commMtrxPart, beforeTrsptMtrx, block=None):
             water = outputValues[:, outputPos['mass_H2O']] if centralDict.get('molesStorage') else None
             speciesCols = iter(speciationColumns)
             values = np.empty((len(coupledVariables), len(phreeqcOutput)))
-            # rows of values taken from columns of the selected output: (row, column) pairs found in the order of the
-            # coupled variables (the same lookups, the same errors), then copied at once; the species in mol/kgw times
-            # the water mass (the same products, element by element)
+
+
             plainRows, plainCols, waterRows, waterCols = [], [], [], []
             for j, c in enumerate(coupledVariables):
                 if c in crossOut:
@@ -1984,8 +1773,6 @@ _workerDatabase = None
 
 
 def workerSpeciationPhreeqC(centralDict, commMtrxPart, beforeTrsptMtrx):
-    """speciationPhreeqC in the process of a block of nodes, whose IPhreeqc instance is kept while the database settings
-    are the same (the block always runs in the same process: same results from one run to the next)."""
     global _workerDatabase
     database = (str(centralDict['chemPath']), centralDict.get('knobs'), centralDict.get('kineticRates'))
     if database != _workerDatabase:
@@ -1995,10 +1782,6 @@ def workerSpeciationPhreeqC(centralDict, commMtrxPart, beforeTrsptMtrx):
 
 
 class _Block:
-    """A block of nodes of speciationThreads > 1, computed in a thread: its own IPhreeqc instance (created at its first
-    call, kept while the database settings are the same, released at the end of the run) and its own record of the
-    warnings already reported, as the worker process of the block had."""
-
     def __init__(self):
         self.solver = None
         self.database = None
@@ -2013,12 +1796,11 @@ class _Block:
             self.solver = None
 
 
-_blocks = []            # block k of the nodes: always _blocks[k]
-_threads = None         # ThreadPoolExecutor of the blocks
+_blocks = []
+_threads = None
 
 
 def blockSpeciationPhreeqC(block, centralDict, commMtrxPart, beforeTrsptMtrx):
-    """speciationPhreeqC of a block of nodes on the instance of the block (workerSpeciationPhreeqC in a thread)."""
     database = (str(centralDict['chemPath']), centralDict.get('knobs'), centralDict.get('kineticRates'))
     if database != block.database:
         block.release()
@@ -2027,7 +1809,6 @@ def blockSpeciationPhreeqC(block, centralDict, commMtrxPart, beforeTrsptMtrx):
 
 
 def _blockThreads(n):
-    """The n blocks and the threads that compute them (kept between steps, released by resetPhreeqC)."""
     global _threads
     while len(_blocks) < n:
         _blocks.append(_Block())
@@ -2039,10 +1820,6 @@ def _blockThreads(n):
     return _blocks[:n], _threads
 
 
-# keys of centralDict read by workerSpeciationPhreeqC and the functions it calls (tests/test_worker_dicts.py checks
-# that the list holds every key they read): with speciationThreads > 1, the workers receive these keys only, pickled at
-# every call, instead of the whole dictionary (dtpycte, ~370 kB for 100 000 steps, the transport settings and arrays,
-# the state of the other solvers ...)
 WORKER_KEYS = frozenset({
     'MultiCompoundTransport', 'SI', 'cellWaterMass', 'chargeGeometryCells', 'chemPath', 'commMtrx', 'coupledVariables',
     'crossDependencies', 'cutoffs', 'densityPhreeqC', 'dtStep', 'firstStepEquilibrium', 'fixedPhases', 'fixpH',
@@ -2055,16 +1832,13 @@ WORKER_KEYS = frozenset({
 
 
 def _workerDict(centralDict):
-    """centralDict as the workers read it: the WORKER_KEYS (in the order of centralDict); commMtrx reduced to the
-    columns they read (crossDependencies of the speciation and of the transport, every node, same index: the block
-    of each worker its own nodes are given apart), output to its 'speciation' entry (outputManager.wanted)."""
     light = {k: v for k, v in centralDict.items() if k in WORKER_KEYS}
     comm = light.get('commMtrx')
     try:
         crossDep = centralDict['crossDependencies']
         read = set(crossDep['speciation']['input']) | set(crossDep['transport']['total'])
     except (KeyError, TypeError):
-        read = None                                 # unexpected layout: commMtrx sent whole
+        read = None
     if read is not None and isinstance(comm, pd.DataFrame) and comm.columns.is_unique:
         light['commMtrx'] = comm[[c for c in comm.columns.tolist() if c in read]]
     output = light.get('output')
@@ -2074,7 +1848,6 @@ def _workerDict(centralDict):
 
 
 def multiCompoundSetup(centralDict):
-    """MultiCompoundTransport: commMtrx, boundaries and renewal solutions converted to totals, H, O and chargebalance."""
     from . import extractDB
     cd = centralDict
 
@@ -2181,7 +1954,7 @@ def multiCompoundSetup(centralDict):
         if 'H' in cols or 'O' in cols:
             fail(f"{what} : give both H and O totals (water included), or H2O")
         pH = tab[pHName].to_numpy() if pHName in tab else [cd['pHdefault']] * len(tab)
-        # °C for PhreeqC, from the tk column or tempDefault (K)
+
         temp = (tab[tkName].to_numpy() if tkName in tab else np.full(len(tab), float(cd['tempDefault']))) - 273.15
         pe = (tab[peName].to_numpy() if peName in tab
               else tab[ehName].to_numpy() / (crossDependenciesManager.EH_PER_PE_K * (np.asarray(temp, dtype=float) + 273.15))
@@ -2269,7 +2042,6 @@ def multiCompoundSetup(centralDict):
 
 
 def debyeWarning(centralDict):
-    """Warns once when the DebyeLength column is not used."""
     if centralDict.get('debyeWarned'):
         return
     name = crossDependenciesManager.byQuantity(centralDict['crossDependencies']['speciation'], 'input').get('DebyeLength')
@@ -2287,7 +2059,6 @@ def debyeWarning(centralDict):
 
 
 def _inputColumns(centralDict):
-    """(columns given to PhreeqC, those of them that are species) of spct."""
     excluded = centralDict['crossDependencies']['speciation']['total']
     transportOnly = [c for c in centralDict['crossDependencies']['transport']['total'] if c not in excluded]
     phreeqcInput = [c for c in centralDict['coupledVariables'] if c not in transportOnly]
@@ -2297,10 +2068,10 @@ def _inputColumns(centralDict):
 def spct(centralDict):
     startPhreeqC = time.perf_counter()
     display.stepPrint("PhreeqC", end=" ", flush=True)
-    
+
     excluded = centralDict['crossDependencies']['speciation']['total']
-    # columns given to PhreeqC: the coupled variables but the crossDependencies of the transport alone (a temperature
-    # coupled with both the speciation and the transport is read by PhreeqC); from the settings only: built once
+
+
     phreeqcInput, phreeqcSpecies = frames.constant(
         'phreeqcInput', (excluded, centralDict['crossDependencies']['transport']['total'], centralDict['coupledVariables']),
         lambda: _inputColumns(centralDict))
@@ -2308,27 +2079,22 @@ def spct(centralDict):
     debyeWarning(centralDict)
 
     if centralDict['speciationThreads'] > 1:
-        
         chunk_size = int(np.ceil(len(centralDict['commMtrx']) / centralDict['speciationThreads']))
         commMtrxInput = _selectColumns(centralDict['commMtrx'], phreeqcInput)
         commMtrxSplit = [commMtrxInput.iloc[i:i + chunk_size] for i in range(0, len(commMtrxInput), chunk_size)]
 
 
         if centralDict['preliminaryEquilibrium']:
-            
             assert len(centralDict['commMtrx'][phreeqcInput]) == len(centralDict["beforeTrsptMtrx"][phreeqcInput])
 
             beforeTrsptMtrx = centralDict["beforeTrsptMtrx"][phreeqcInput].copy()
             commMtrxSplitbeforeTrspt = [beforeTrsptMtrx[phreeqcInput].iloc[i:i + chunk_size] for i in range(0, len(centralDict['commMtrx'][phreeqcInput]), chunk_size)]
-        else: 
-            commMtrxSplitbeforeTrspt = [_EMPTY_FRAME] * len(commMtrxSplit)     # the same empty frame
-        
-        # block k computed in a thread on its own IPhreeqc instance (_Block, kept from one step to the next): PhreeqC
-        # runs in parallel, ctypes releasing the GIL during each call. Each block is given what its worker process was
-        # given before: the dictionary of the keys it reads (its own copy, _workerDict) and a copy of its nodes. No
-        # process to start (~2 s per run here: Python and pycte imports), nothing to pickle nor send at each call
+        else:
+            commMtrxSplitbeforeTrspt = [_EMPTY_FRAME] * len(commMtrxSplit)
+
+
         blocks, threads = _blockThreads(len(commMtrxSplit))
-        light = _workerDict(centralDict)            # what the blocks read, not the whole dictionary
+        light = _workerDict(centralDict)
         futures = {}
         for i,chunk in enumerate(commMtrxSplit):
             fut = threads.submit(blockSpeciationPhreeqC, blocks[i], dict(light), chunk.copy(),
@@ -2343,8 +2109,8 @@ def spct(centralDict):
                 import traceback
                 traceback.print_exc()
                 raise
-    
-        
+
+
         df1, df3, df4, intgr, strg, Bool, calc, initWorker = zip(*results)
 
         commMtrxSpct = pd.concat(df1, ignore_index=True)
@@ -2369,13 +2135,13 @@ def spct(centralDict):
         calcPrcsTime = calcWallClock
 
     if totalWarnings or abort:
-        warningManager.block(f"PhreeqC, time = {centralDict['tStep']}{centralDict['timeUnit']}, time step n°{centralDict['lStep']+1} : the {totalWarnings} following warnings occurred ...\n"
+        warningManager.block(f"PhreeqC, time = {centralDict['tStep']}{centralDict['timeUnit']}, time step #{centralDict['lStep']+1} : the {totalWarnings} following warnings occurred ...\n"
                              f"{totalScriptWarnings}\n", totalWarnings)
     if abort:
-        raise RuntimeError(f"PhreeqC : fatal error at time step n°{centralDict['lStep']+1}, the speciation batch was "
+        raise RuntimeError(f"PhreeqC : fatal error at time step #{centralDict['lStep']+1}, the speciation batch was "
                            "aborted (PhreeqC messages and script of the node above in warning.log)")
 
-    
+
     comm = centralDict['commMtrx']
     coord = list(centralDict['coord'])
     computed = commMtrxSpct.columns.tolist()
@@ -2385,7 +2151,7 @@ def spct(centralDict):
         spctValues = commMtrxSpct.to_numpy()
         spctPos = {c: j for j, c in enumerate(computed)}
         full = np.empty((len(comm.columns), len(comm)))
-        # computed columns copied at once (rows of full, positions in spctValues), the coordinates one by one
+
         fromSpct, spctCols = [], []
         for j, c in enumerate(comm.columns.tolist()):
             if c in coord:

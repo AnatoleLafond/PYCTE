@@ -1450,21 +1450,21 @@ D = m
 
 // Core object: calculates the time dependent ratio [B]/[A] and its log10.
 // It assumes that the variables <A>_<B>.kf and <A>_<B>.kb (1/s) are already defined.
-// NB : le parseur d'expressions n'accepte dans un if() qu'une condition SIMPLE de la
-// forme  {variable} > valeur  (pas de parentheses autour de la condition, pas de calcul
-// a gauche du comparateur). Chaque test est donc isole sur sa propre ligne, en
-// reaffectant la variable a elle-meme (comme dans la classe ddl ci-dessus).
+// NB: the expression parser only accepts a SIMPLE condition in an if(), of the
+// form  {variable} > value  (no parentheses around the condition, no calculation
+// left of the comparator). Each test is therefore on its own line,
+// reassigning the variable to itself (as in the ddl class above).
 @class: kinetic_ratio(A, B){
-   @Var: time    0                  // INPUT: temps en secondes
-   @Var: <A>_<B>.fracB0   0         // INPUT: fraction du total initialement sous forme B
-                                    //        (0 = tout sous forme A au depart)
+   @Var: time    0                  // INPUT: time in seconds
+   @Var: <A>_<B>.fracB0   0         // INPUT: fraction of the total initially as B
+                                    //        (0 = everything as A at the start)
    @Var: <A>_<B>.lam      1         // kf + kb   (1/s)
    @Var: <A>_<B>.decay    1         // exp(-lam*time)
-   @Var: <A>_<B>.fracAeq  0         // fraction A a l'equilibre final = kb/lam
-   @Var: <A>_<B>.fracA    1         // fraction du total presente sous forme A
-   @Var: <A>_<B>.fracB    0         // fraction du total presente sous forme B
+   @Var: <A>_<B>.fracAeq  0         // fraction of A at final equilibrium = kb/lam
+   @Var: <A>_<B>.fracA    1         // fraction of the total present as A
+   @Var: <A>_<B>.fracB    0         // fraction of the total present as B
    @Var: <A>_<B>.ratio    1e-30     // [B]/[A]
-   @Var: <A>_<B>.logratio -30       // log10([B]/[A]) = logK effectif de A -> B
+   @Var: <A>_<B>.logratio -30       // log10([B]/[A]) = effective logK of A -> B
 
    @Calc:(1, "<A>_<B>.lam = {<A>_<B>.kf} + {<A>_<B>.kb}")
    @Calc:(1, "<A>_<B>.lam = if({<A>_<B>.lam} > 1e-30, {<A>_<B>.lam}, 1e-30)")
@@ -1474,7 +1474,7 @@ D = m
 
    @Calc:(1, "<A>_<B>.fracAeq = {<A>_<B>.kb} / {<A>_<B>.lam}")
 
-   // fracA(t) = fracAeq + (fracA0 - fracAeq) * exp(-lam*t)   avec fracA0 = 1 - fracB0
+   // fracA(t) = fracAeq + (fracA0 - fracAeq) * exp(-lam*t)   with fracA0 = 1 - fracB0
    @Calc:(1, "<A>_<B>.fracA = 1 - {<A>_<B>.fracB0} - {<A>_<B>.fracAeq}")
    @Calc:(1, "<A>_<B>.fracA = {<A>_<B>.fracAeq} + {<A>_<B>.fracA} * {<A>_<B>.decay}")
    @Calc:(1, "<A>_<B>.fracB = 1 - {<A>_<B>.fracA}")
@@ -1520,7 +1520,7 @@ D = m
 }
 
 //----------------------------------------------------------------------------------------------------------------------------
-// 1b) Reseau cinetique de l'aldicarbe : 5 reactions du premier ordre, irreversibles
+// 1b) Aldicarb kinetic network: 5 irreversible first order reactions
 //
 //     Aldicarb  --k1-->  Aldicarb sulfoxide  --k2-->  Aldicarb sulfone
 //        | k3                   | k4                        | k5
@@ -1532,30 +1532,30 @@ D = m
 //     dASO2/dt   = k2 AS - k5 ASO2
 //     dAOx/dt    = k3 A        dASOx/dt = k4 AS        dSO2Ox/dt = k5 ASO2
 //
-// Solution analytique (lam1 = k1+k3, lam2 = k2+k4, lam3 = k5, dij = lami - lamj) :
+// Analytical solution (lam1 = k1+k3, lam2 = k2+k4, lam3 = k5, dij = lami - lamj):
 //     fA     = e1
 //     fAS    = k1 (e2 - e1) / d12
 //     fASO2  = k1 k2 [ e1/(d12 d13) - e2/(d12 d23) + e3/(d13 d23) ]
 //     fAOx   = k3 (1 - e1) / lam1
 //     fASOx  = k1 k4 / d12 * [ (1-e2)/lam2 - (1-e1)/lam1 ]
-//     fSO2Ox = 1 - (les cinq autres)                    <- conservation de la masse
+//     fSO2Ox = 1 - (the five others)                    <- mass conservation
 //
-// La masse totale etant conservee, les six especes sont rattachees au MEME composant :
-// on impose le rapport de chaque espece a l'espece mere via un logK dependant du temps.
+// As the total mass is conserved, the six species belong to the SAME component:
+// the ratio of each species to the parent species is set by a time dependent logK.
 //
-// ATTENTION : - lam1, lam2 et lam3 doivent etre distincts (pas de racine double)
-//             - l'unite de temps doit etre coherente avec celle des constantes de
-//               vitesse. Ici : k en 1/jour  =>  time en JOURS.
+// WARNING: - lam1, lam2 and lam3 must be distinct (no double root)
+//             - the time unit must match the unit of the rate
+//               constants. Here: k in 1/day  =>  time in DAYS.
 //----------------------------------------------------------------------------------------------------------------------------
 
 @class: aldicarb_kinetics(comp){
 
-   @Var: time 0                 // INPUT : temps (jours)
-   @Var: <comp>.k1 0.36         // INPUT : Aldicarb          -> Aldicarb sulfoxide       (1/j)
-   @Var: <comp>.k2 0.024        // INPUT : Aldicarb sulfoxide-> Aldicarb sulfone         (1/j)
-   @Var: <comp>.k3 0.2          // INPUT : Aldicarb          -> Aldicarb oxime           (1/j)
-   @Var: <comp>.k4 0.01         // INPUT : Aldicarb sulfoxide-> Aldicarb sulfoxide oxime (1/j)
-   @Var: <comp>.k5 0.0524       // INPUT : Aldicarb sulfone  -> Aldicarb sulfone oxime   (1/j)
+   @Var: time 0                 // INPUT: time (days)
+   @Var: <comp>.k1 0.36         // INPUT: Aldicarb          -> Aldicarb sulfoxide       (1/d)
+   @Var: <comp>.k2 0.024        // INPUT: Aldicarb sulfoxide-> Aldicarb sulfone         (1/d)
+   @Var: <comp>.k3 0.2          // INPUT: Aldicarb          -> Aldicarb oxime           (1/d)
+   @Var: <comp>.k4 0.01         // INPUT: Aldicarb sulfoxide-> Aldicarb sulfoxide oxime (1/d)
+   @Var: <comp>.k5 0.0524       // INPUT: Aldicarb sulfone  -> Aldicarb sulfone oxime   (1/d)
 
    @Var: <comp>.lam1 1
    @Var: <comp>.lam2 1
@@ -1570,20 +1570,20 @@ D = m
    @Var: <comp>.tmp2 0
    @Var: <comp>.tmp3 0
 
-   @Var: <comp>.fA      1       // fractions molaires du total
+   @Var: <comp>.fA      1       // mole fractions of the total
    @Var: <comp>.fAS     0
    @Var: <comp>.fASO2   0
    @Var: <comp>.fAOx    0
    @Var: <comp>.fASOx   0
    @Var: <comp>.fSO2Ox  0
 
-   @Var: <comp>.logKAS     -30  // logK effectifs (rapports a l'espece mere)
+   @Var: <comp>.logKAS     -30  // effective logK (ratios to the parent species)
    @Var: <comp>.logKASO2   -30
    @Var: <comp>.logKAOx    -30
    @Var: <comp>.logKASOx   -30
    @Var: <comp>.logKSO2Ox  -30
 
-   // ---- valeurs propres -------------------------------------------------------------
+   // ---- eigenvalues ----------------------------------------------------------------
    @Calc:(1, "<comp>.lam1 = {<comp>.k1} + {<comp>.k3}")
    @Calc:(1, "<comp>.lam2 = {<comp>.k2} + {<comp>.k4}")
    @Calc:(1, "<comp>.lam3 = {<comp>.k5}")
@@ -1598,7 +1598,7 @@ D = m
    @Calc:(1, "<comp>.e3 = -1 * {<comp>.lam3} * time")
    @Calc:(1, "<comp>.e3 = exp({<comp>.e3})")
 
-   // ---- fractions molaires ----------------------------------------------------------
+   // ---- mole fractions --------------------------------------------------------------
    @Calc:(1, "<comp>.fA = {<comp>.e1}")
 
    @Calc:(1, "<comp>.fAS = {<comp>.e2} - {<comp>.e1}")
@@ -1620,10 +1620,10 @@ D = m
    @Calc:(1, "<comp>.fASOx = {<comp>.tmp1} - {<comp>.tmp2}")
    @Calc:(1, "<comp>.fASOx = {<comp>.k1} * {<comp>.k4} * {<comp>.fASOx} / {<comp>.d12}")
 
-   // la derniere espece par difference : la masse totale est exactement conservee
+   // the last species by difference: the total mass is exactly conserved
    @Calc:(1, "<comp>.fSO2Ox = 1 - {<comp>.fA} - {<comp>.fAS} - {<comp>.fASO2} - {<comp>.fAOx} - {<comp>.fASOx}")
 
-   // ---- rapports a l'espece mere, convertis en logK effectifs ------------------------
+   // ---- ratios to the parent species, as effective logK -----------------------------
    @Calc:(1, "<comp>.fA = if({<comp>.fA} > 1e-30, {<comp>.fA}, 1e-30)")
 
    @Calc:(1, "<comp>.logKAS = {<comp>.fAS} / {<comp>.fA}")
@@ -1649,17 +1649,17 @@ D = m
 
 
 //----------------------------------------------------------------------------------------------------------------------------
-// 1c) Reseau cinetique de l'aldicarbe -- VERSION "COMPOSANTS INDEPENDANTS"
+// 1c) Aldicarb kinetic network -- "INDEPENDENT COMPONENTS" VERSION
 //
 //   A(ldicarb) --k1--> SO(Sulfoxide) --k2--> SO2(Sulfone)
 //      | k3                 | k4                 | k5
 //      v                    v                    v
 //    Ox(ime)          SOox(Sulfoxide_ox)    SO2ox(Sulfone_ox)
 //
-// Les 6 formes sont ici de vraies primary entities : chacune a son propre bilan
-// de masse (donc sa colonne dans la matrice stoechiometrique, donc son transport).
-// Cette classe ne fait que calculer les VITESSES NETTES <nom>.d, en mol/l par
-// unite de temps (jours si les k sont en 1/jour), a partir des totaux courants.
+// The 6 forms are true primary entities here: each one has its own mass
+// balance (hence its column in the stoichiometric matrix, hence its transport).
+// This class only computes the NET RATES <name>.d, in mol/l per
+// time unit (days if k is in 1/day), from the current totals.
 //
 //   dA/dt     = -(k1+k3) A
 //   dOx/dt    = +k3 A
@@ -1668,28 +1668,28 @@ D = m
 //   dSO2/dt   = +k2 SO - k5 SO2
 //   dSO2ox/dt = +k5 SO2
 //
-// L'integration sur dt est faite par le code appelant (operator splitting) :
-// c'est lui qui possede la boucle en temps. Voir aldicarb_step.py pour une
-// integration EXACTE (exponentielle de matrice), inconditionnellement stable.
+// The integration over dt is done by the calling code (operator splitting):
+// it owns the time loop. See aldicarb_step.py for an
+// EXACT integration (matrix exponential), unconditionally stable.
 //
-// <phase> = phase du bilan de masse des primary entities ("literbulk" dans un
-// fichier genere par le GUI, "tot" dans un fichier ecrit a la main).
+// <phase> = mass balance phase of the primary entities ("literbulk" in a
+// file generated by the GUI, "tot" in a hand-written file).
 //----------------------------------------------------------------------------------------------------------------------------
 
-// Version courte : constantes par defaut
+// Short version: default constants
 @class: aldicarb_rates(A, Ox, SO, SOox, SO2, SO2ox, phase){
    @aldicarb_rates(<A>, <Ox>, <SO>, <SOox>, <SO2>, <SO2ox>, <phase>, 0.36, 0.024, 0.2, 0.01, 0.0524)
 }
 
-// Version complete : les 5 constantes de vitesse sont donnees dans le fichier
-// chimie, elles ne sont donc PAS des variables d'entree du couplage.
+// Full version: the 5 rate constants are given in the chemistry
+// file, so they are NOT input variables of the coupling.
 @class: aldicarb_rates(A, Ox, SO, SOox, SO2, SO2ox, phase, k1, k2, k3, k4, k5){
 
-   @Var: kin.k1 <k1>      // Aldicarb  -> Sulfoxide      (1/j)
-   @Var: kin.k2 <k2>      // Sulfoxide -> Sulfone        (1/j)
-   @Var: kin.k3 <k3>      // Aldicarb  -> Oxime          (1/j)
-   @Var: kin.k4 <k4>      // Sulfoxide -> Sulfoxide_ox   (1/j)
-   @Var: kin.k5 <k5>      // Sulfone   -> Sulfone_ox     (1/j)
+   @Var: kin.k1 <k1>      // Aldicarb  -> Sulfoxide      (1/d)
+   @Var: kin.k2 <k2>      // Sulfoxide -> Sulfone        (1/d)
+   @Var: kin.k3 <k3>      // Aldicarb  -> Oxime          (1/d)
+   @Var: kin.k4 <k4>      // Sulfoxide -> Sulfoxide_ox   (1/d)
+   @Var: kin.k5 <k5>      // Sulfone   -> Sulfone_ox     (1/d)
 
    @globalvar: <A>.<phase>   0
    @globalvar: <SO>.<phase>  0
@@ -1704,19 +1704,19 @@ D = m
    @Var: kin.r4 0         // SO -> SOox
    @Var: kin.r5 0         // SO2-> SO2ox
 
-   // totaux courants, bornes a zero
+   // current totals, bounded at zero
    @Calc:(1, "kin.cA   = if({<A>.<phase>}   > 1e-30, {<A>.<phase>},   0)")
    @Calc:(1, "kin.cSO  = if({<SO>.<phase>}  > 1e-30, {<SO>.<phase>},  0)")
    @Calc:(1, "kin.cSO2 = if({<SO2>.<phase>} > 1e-30, {<SO2>.<phase>}, 0)")
 
-   // vitesses des 5 reactions
+   // rates of the 5 reactions
    @Calc:(1, "kin.r1 = {kin.k1} * {kin.cA}")
    @Calc:(1, "kin.r2 = {kin.k2} * {kin.cSO}")
    @Calc:(1, "kin.r3 = {kin.k3} * {kin.cA}")
    @Calc:(1, "kin.r4 = {kin.k4} * {kin.cSO}")
    @Calc:(1, "kin.r5 = {kin.k5} * {kin.cSO2}")
 
-   // vitesses nettes par composant (mol/l par unite de temps)
+   // net rates per component (mol/l per time unit)
    @globalvar: <A>.d     0
    @globalvar: <Ox>.d    0
    @globalvar: <SO>.d    0
@@ -1734,19 +1734,19 @@ D = m
 
 
 //----------------------------------------------------------------------------------------------------------------------------
-// 1d) Reseau cinetique de l'aldicarbe -- AVANCEMENT FAIT PAR ORCHESTRA
+// 1d) Aldicarb kinetic network -- TIME STEPPING DONE BY ORCHESTRA
 //
 //   A(ldicarb) --k1--> SO(Sulfoxide) --k2--> SO2(Sulfone)
 //      | k3                 | k4                 | k5
 //      v                    v                    v
 //    Ox(ime)          SOox(Sulfoxide_ox)    SO2ox(Sulfone_ox)
 //
-//   ENTREES : <nom>.c0   concentration de chaque forme au depart (mol/l)
-//             time       temps ecoule, EN HEURES
-//   SORTIES : <nom>.ct   concentration de chaque forme apres "time"
+//   INPUTS : <name>.c0   initial concentration of each form (mol/l)
+//             time        elapsed time, IN HOURS
+//   OUTPUTS: <name>.ct   concentration of each form after "time"
 //
-// Le systeme est triangulaire : solution exacte pour un etat initial QUELCONQUE
-// (indispensable, chaque maille arrive avec un melange des 6 formes).
+// The system is triangular: exact solution for ANY initial state
+// (required, each cell comes with a mixture of the 6 forms).
 // lam1 = k1+k3, lam2 = k2+k4, lam3 = k5, dij = lami - lamj, ei = exp(-lami*time),
 // q = k1 A0 / d12 :
 //
@@ -1755,20 +1755,20 @@ D = m
 //   SO2   = SO20 e3 + k2 [ (SO0+q)(e3-e2)/d23 - q (e3-e1)/d13 ]
 //   Ox    = Ox0   + k3 A0 (1-e1)/lam1
 //   SOox  = SOox0 + k4 [ (SO0+q)(1-e2)/lam2 - q (1-e1)/lam1 ]
-//   SO2ox = total entrant - (les cinq autres)          <- masse conservee exactement
+//   SO2ox = total input - (the five others)            <- mass exactly conserved
 //
-// Exact quel que soit "time" : on peut donc soit balayer une serie d'instants
-// depuis un meme etat initial (une ligne d'entree par instant -> toute la courbe
-// en un appel), soit avancer pas a pas dans une boucle de transport
-// (time = longueur du pas, .ct du pas precedent reinjecte dans .c0).
+// Exact for any "time": one can either sweep a series of times
+// from the same initial state (one input line per time -> the whole curve
+// in one call), or step forward in a transport loop
+// (time = step length, .ct of the previous step fed back into .c0).
 //
-// IMPORTANT -- ce bloc est un GRAPHE ACYCLIQUE : aucune variable n'est a la fois
-// lue et ecrite, aucune n'est reaffectee. Le resultat ne depend donc pas de
-// l'ordre dans lequel ORCHESTRA evalue les expressions d'un meme stage. Il
-// n'utilise ni les inconnues du solveur ni les concentrations speciees : c'est
-// de l'arithmetique pure sur les variables d'entree.
+// IMPORTANT -- this block is an ACYCLIC GRAPH: no variable is both
+// read and written, none is reassigned. The result therefore does not depend on
+// the order in which ORCHESTRA evaluates the expressions of a stage. It
+// uses neither the solver unknowns nor the speciated concentrations: it is
+// pure arithmetic on the input variables.
 //
-// ATTENTION : lam1, lam2, lam3 doivent etre distincts (pas de racine double).
+// WARNING: lam1, lam2, lam3 must be distinct (no double root).
 //----------------------------------------------------------------------------------------------------------------------------
 
 @class: aldicarb_step(A, Ox, SO, SOox, SO2, SO2ox){
@@ -1777,36 +1777,36 @@ D = m
 
 @class: aldicarb_step(A, Ox, SO, SOox, SO2, SO2ox, k1, k2, k3, k4, k5){
 
-   // ---- variables de NOEUD (une valeur par maille) --------------------------------
-   // @GlobalVar et non @Var : seules les variables globales sont stockees par maille
-   // et echangees avec l'exterieur. Avec un simple @Var elles seraient partagees par
-   // toutes les mailles d'un meme appel set_and_calculate_multi.
-   @GlobalVar: time 0        // INPUT : temps ecoule, en heures.
-                             //   ATTENTION : cette declaration doit etre la SEULE du
-                             //   systeme. Ne pas redeclarer "time" dans le .inp.
+   // ---- NODE variables (one value per cell) ---------------------------------------
+   // @GlobalVar and not @Var: only global variables are stored per cell
+   // and exchanged with the caller. With a plain @Var they would be shared by
+   // all the cells of one set_and_calculate_multi call.
+   @GlobalVar: time 0        // INPUT: elapsed time, in hours.
+                             //   WARNING: this must be the ONLY declaration in the
+                             //   system. Do not declare "time" again in the .inp.
 
-   @GlobalVar: kin_version 0 // OUTPUT : marqueur de version, doit ressortir a 5
-   @GlobalVar: kin_time_echo 0 // OUTPUT : recopie de kin_time telle que VUE par le calcul.
-                             //   Sonde de diagnostic : elle n'est JAMAIS une entree, donc
-                             //   sa lecture est fiable. Si elle ressort a 0 alors que vous
-                             //   passez 2, l'entree kin_time n'arrive pas au calculateur.
-   @GlobalVar: kin_lam1_echo 0 // OUTPUT : lam1 = k1+k3, doit valoir 0.0233333 (1/h)
+   @GlobalVar: kin_version 0 // OUTPUT: version marker, must come out as 5
+   @GlobalVar: kin_time_echo 0 // OUTPUT: copy of kin_time as SEEN by the calculation.
+                             //   Diagnostic probe: it is NEVER an input, so
+                             //   reading it is reliable. If it comes out as 0 while you
+                             //   pass 2, the kin_time input does not reach the calculator.
+   @GlobalVar: kin_lam1_echo 0 // OUTPUT: lam1 = k1+k3, must be 0.0233333 (1/h)
 
-   @GlobalVar: <A>.c0     0        // INPUT : concentrations de depart (mol/l)
+   @GlobalVar: <A>.c0     0        // INPUT: initial concentrations (mol/l)
    @GlobalVar: <Ox>.c0    0
    @GlobalVar: <SO>.c0    0
    @GlobalVar: <SOox>.c0  0
    @GlobalVar: <SO2>.c0   0
    @GlobalVar: <SO2ox>.c0 0
 
-   @GlobalVar: <A>.ct     0        // OUTPUT : concentrations apres "time"
+   @GlobalVar: <A>.ct     0        // OUTPUT: concentrations after "time"
    @GlobalVar: <Ox>.ct    0
    @GlobalVar: <SO>.ct    0
    @GlobalVar: <SOox>.ct  0
    @GlobalVar: <SO2>.ct   0
    @GlobalVar: <SO2ox>.ct 0
 
-   // les 5 constantes restent locales : elles sont identiques pour toutes les mailles
+   // the 5 constants stay local: they are the same for every cell
    @Var: kstep.k1 <k1>       // Aldicarb  -> Sulfoxide      (1/h)
    @Var: kstep.k2 <k2>       // Sulfoxide -> Sulfone        (1/h)
    @Var: kstep.k3 <k3>       // Aldicarb  -> Oxime          (1/h)
@@ -1836,7 +1836,7 @@ D = m
    @GlobalVar: kstep.w2 0
    @GlobalVar: kstep.reste 0
 
-   // ---- valeurs propres -------------------------------------------------------------
+   // ---- eigenvalues ----------------------------------------------------------------
    @Calc:(1, "kin_version = 5")
    @Calc:(1, "kin_time_echo = time")
    @Calc:(1, "kstep.lam1 = {kstep.k1} + {kstep.k3}")
@@ -1847,7 +1847,7 @@ D = m
    @Calc:(1, "kstep.d13 = {kstep.lam1} - {kstep.lam3}")
    @Calc:(1, "kstep.d23 = {kstep.lam2} - {kstep.lam3}")
 
-   // ---- exponentielles --------------------------------------------------------------
+   // ---- exponentials ----------------------------------------------------------------
    @Calc:(1, "kstep.x1 = -1 * {kstep.lam1} * time")
    @Calc:(1, "kstep.x2 = -1 * {kstep.lam2} * time")
    @Calc:(1, "kstep.x3 = -1 * {kstep.lam3} * time")
@@ -1855,7 +1855,7 @@ D = m
    @Calc:(1, "kstep.e2 = exp({kstep.x2})")
    @Calc:(1, "kstep.e3 = exp({kstep.x3})")
 
-   // ---- termes communs --------------------------------------------------------------
+   // ---- common terms ----------------------------------------------------------------
    @Calc:(1, "kstep.tot0 = {<A>.c0} + {<Ox>.c0} + {<SO>.c0} + {<SOox>.c0} + {<SO2>.c0} + {<SO2ox>.c0}")
    @Calc:(1, "kstep.q  = {kstep.k1} * {<A>.c0} / {kstep.d12}")
    @Calc:(1, "kstep.sq = {<SO>.c0} + {kstep.q}")
@@ -1881,7 +1881,7 @@ D = m
    @Calc:(1, "kstep.w2 = {kstep.q} * (1 - {kstep.e1}) / {kstep.lam1}")
    @Calc:(1, "<SOox>.ct = {<SOox>.c0} + {kstep.k4} * ({kstep.w1} - {kstep.w2})")
 
-   // ---- Sulfone_ox : par difference, la masse totale est conservee exactement --------
+   // ---- Sulfone_ox: by difference, the total mass is exactly conserved --------------
    @Calc:(1, "kstep.reste = {kstep.tot0} - {<A>.ct} - {<Ox>.ct} - {<SO>.ct} - {<SOox>.ct} - {<SO2>.ct}")
    @Calc:(1, "<SO2ox>.ct = if({kstep.reste} > 0, {kstep.reste}, 0)")
 }
@@ -3558,21 +3558,21 @@ D = m
 
 // Core object: calculates the time dependent ratio [B]/[A] and its log10.
 // It assumes that the variables <A>_<B>.kf and <A>_<B>.kb (1/s) are already defined.
-// NB : le parseur d'expressions n'accepte dans un if() qu'une condition SIMPLE de la
-// forme  {variable} > valeur  (pas de parentheses autour de la condition, pas de calcul
-// a gauche du comparateur). Chaque test est donc isole sur sa propre ligne, en
-// reaffectant la variable a elle-meme (comme dans la classe ddl ci-dessus).
+// NB: the expression parser only accepts a SIMPLE condition in an if(), of the
+// form  {variable} > value  (no parentheses around the condition, no calculation
+// left of the comparator). Each test is therefore on its own line,
+// reassigning the variable to itself (as in the ddl class above).
 @class: kinetic_ratio(A, B){
-   @Var: time    0                  // INPUT: temps en secondes
-   @Var: <A>_<B>.fracB0   0         // INPUT: fraction du total initialement sous forme B
-                                    //        (0 = tout sous forme A au depart)
+   @Var: time    0                  // INPUT: time in seconds
+   @Var: <A>_<B>.fracB0   0         // INPUT: fraction of the total initially as B
+                                    //        (0 = everything as A at the start)
    @Var: <A>_<B>.lam      1         // kf + kb   (1/s)
    @Var: <A>_<B>.decay    1         // exp(-lam*time)
-   @Var: <A>_<B>.fracAeq  0         // fraction A a l'equilibre final = kb/lam
-   @Var: <A>_<B>.fracA    1         // fraction du total presente sous forme A
-   @Var: <A>_<B>.fracB    0         // fraction du total presente sous forme B
+   @Var: <A>_<B>.fracAeq  0         // fraction of A at final equilibrium = kb/lam
+   @Var: <A>_<B>.fracA    1         // fraction of the total present as A
+   @Var: <A>_<B>.fracB    0         // fraction of the total present as B
    @Var: <A>_<B>.ratio    1e-30     // [B]/[A]
-   @Var: <A>_<B>.logratio -30       // log10([B]/[A]) = logK effectif de A -> B
+   @Var: <A>_<B>.logratio -30       // log10([B]/[A]) = effective logK of A -> B
 
    @Calc:(1, "<A>_<B>.lam = {<A>_<B>.kf} + {<A>_<B>.kb}")
    @Calc:(1, "<A>_<B>.lam = if({<A>_<B>.lam} > 1e-30, {<A>_<B>.lam}, 1e-30)")
@@ -3582,7 +3582,7 @@ D = m
 
    @Calc:(1, "<A>_<B>.fracAeq = {<A>_<B>.kb} / {<A>_<B>.lam}")
 
-   // fracA(t) = fracAeq + (fracA0 - fracAeq) * exp(-lam*t)   avec fracA0 = 1 - fracB0
+   // fracA(t) = fracAeq + (fracA0 - fracAeq) * exp(-lam*t)   with fracA0 = 1 - fracB0
    @Calc:(1, "<A>_<B>.fracA = 1 - {<A>_<B>.fracB0} - {<A>_<B>.fracAeq}")
    @Calc:(1, "<A>_<B>.fracA = {<A>_<B>.fracAeq} + {<A>_<B>.fracA} * {<A>_<B>.decay}")
    @Calc:(1, "<A>_<B>.fracB = 1 - {<A>_<B>.fracA}")
@@ -3628,7 +3628,7 @@ D = m
 }
 
 //----------------------------------------------------------------------------------------------------------------------------
-// 1b) Reseau cinetique de l'aldicarbe : 5 reactions du premier ordre, irreversibles
+// 1b) Aldicarb kinetic network: 5 irreversible first order reactions
 //
 //     Aldicarb  --k1-->  Aldicarb sulfoxide  --k2-->  Aldicarb sulfone
 //        | k3                   | k4                        | k5
@@ -3640,30 +3640,30 @@ D = m
 //     dASO2/dt   = k2 AS - k5 ASO2
 //     dAOx/dt    = k3 A        dASOx/dt = k4 AS        dSO2Ox/dt = k5 ASO2
 //
-// Solution analytique (lam1 = k1+k3, lam2 = k2+k4, lam3 = k5, dij = lami - lamj) :
+// Analytical solution (lam1 = k1+k3, lam2 = k2+k4, lam3 = k5, dij = lami - lamj):
 //     fA     = e1
 //     fAS    = k1 (e2 - e1) / d12
 //     fASO2  = k1 k2 [ e1/(d12 d13) - e2/(d12 d23) + e3/(d13 d23) ]
 //     fAOx   = k3 (1 - e1) / lam1
 //     fASOx  = k1 k4 / d12 * [ (1-e2)/lam2 - (1-e1)/lam1 ]
-//     fSO2Ox = 1 - (les cinq autres)                    <- conservation de la masse
+//     fSO2Ox = 1 - (the five others)                    <- mass conservation
 //
-// La masse totale etant conservee, les six especes sont rattachees au MEME composant :
-// on impose le rapport de chaque espece a l'espece mere via un logK dependant du temps.
+// As the total mass is conserved, the six species belong to the SAME component:
+// the ratio of each species to the parent species is set by a time dependent logK.
 //
-// ATTENTION : - lam1, lam2 et lam3 doivent etre distincts (pas de racine double)
-//             - l'unite de temps doit etre coherente avec celle des constantes de
-//               vitesse. Ici : k en 1/jour  =>  time en JOURS.
+// WARNING: - lam1, lam2 and lam3 must be distinct (no double root)
+//             - the time unit must match the unit of the rate
+//               constants. Here: k in 1/day  =>  time in DAYS.
 //----------------------------------------------------------------------------------------------------------------------------
 
 @class: aldicarb_kinetics(comp){
 
-   @Var: time 0                 // INPUT : temps (jours)
-   @Var: <comp>.k1 0.36         // INPUT : Aldicarb          -> Aldicarb sulfoxide       (1/j)
-   @Var: <comp>.k2 0.024        // INPUT : Aldicarb sulfoxide-> Aldicarb sulfone         (1/j)
-   @Var: <comp>.k3 0.2          // INPUT : Aldicarb          -> Aldicarb oxime           (1/j)
-   @Var: <comp>.k4 0.01         // INPUT : Aldicarb sulfoxide-> Aldicarb sulfoxide oxime (1/j)
-   @Var: <comp>.k5 0.0524       // INPUT : Aldicarb sulfone  -> Aldicarb sulfone oxime   (1/j)
+   @Var: time 0                 // INPUT: time (days)
+   @Var: <comp>.k1 0.36         // INPUT: Aldicarb          -> Aldicarb sulfoxide       (1/d)
+   @Var: <comp>.k2 0.024        // INPUT: Aldicarb sulfoxide-> Aldicarb sulfone         (1/d)
+   @Var: <comp>.k3 0.2          // INPUT: Aldicarb          -> Aldicarb oxime           (1/d)
+   @Var: <comp>.k4 0.01         // INPUT: Aldicarb sulfoxide-> Aldicarb sulfoxide oxime (1/d)
+   @Var: <comp>.k5 0.0524       // INPUT: Aldicarb sulfone  -> Aldicarb sulfone oxime   (1/d)
 
    @Var: <comp>.lam1 1
    @Var: <comp>.lam2 1
@@ -3678,20 +3678,20 @@ D = m
    @Var: <comp>.tmp2 0
    @Var: <comp>.tmp3 0
 
-   @Var: <comp>.fA      1       // fractions molaires du total
+   @Var: <comp>.fA      1       // mole fractions of the total
    @Var: <comp>.fAS     0
    @Var: <comp>.fASO2   0
    @Var: <comp>.fAOx    0
    @Var: <comp>.fASOx   0
    @Var: <comp>.fSO2Ox  0
 
-   @Var: <comp>.logKAS     -30  // logK effectifs (rapports a l'espece mere)
+   @Var: <comp>.logKAS     -30  // effective logK (ratios to the parent species)
    @Var: <comp>.logKASO2   -30
    @Var: <comp>.logKAOx    -30
    @Var: <comp>.logKASOx   -30
    @Var: <comp>.logKSO2Ox  -30
 
-   // ---- valeurs propres -------------------------------------------------------------
+   // ---- eigenvalues ----------------------------------------------------------------
    @Calc:(1, "<comp>.lam1 = {<comp>.k1} + {<comp>.k3}")
    @Calc:(1, "<comp>.lam2 = {<comp>.k2} + {<comp>.k4}")
    @Calc:(1, "<comp>.lam3 = {<comp>.k5}")
@@ -3706,7 +3706,7 @@ D = m
    @Calc:(1, "<comp>.e3 = -1 * {<comp>.lam3} * time")
    @Calc:(1, "<comp>.e3 = exp({<comp>.e3})")
 
-   // ---- fractions molaires ----------------------------------------------------------
+   // ---- mole fractions --------------------------------------------------------------
    @Calc:(1, "<comp>.fA = {<comp>.e1}")
 
    @Calc:(1, "<comp>.fAS = {<comp>.e2} - {<comp>.e1}")
@@ -3728,10 +3728,10 @@ D = m
    @Calc:(1, "<comp>.fASOx = {<comp>.tmp1} - {<comp>.tmp2}")
    @Calc:(1, "<comp>.fASOx = {<comp>.k1} * {<comp>.k4} * {<comp>.fASOx} / {<comp>.d12}")
 
-   // la derniere espece par difference : la masse totale est exactement conservee
+   // the last species by difference: the total mass is exactly conserved
    @Calc:(1, "<comp>.fSO2Ox = 1 - {<comp>.fA} - {<comp>.fAS} - {<comp>.fASO2} - {<comp>.fAOx} - {<comp>.fASOx}")
 
-   // ---- rapports a l'espece mere, convertis en logK effectifs ------------------------
+   // ---- ratios to the parent species, as effective logK -----------------------------
    @Calc:(1, "<comp>.fA = if({<comp>.fA} > 1e-30, {<comp>.fA}, 1e-30)")
 
    @Calc:(1, "<comp>.logKAS = {<comp>.fAS} / {<comp>.fA}")
@@ -3757,17 +3757,17 @@ D = m
 
 
 //----------------------------------------------------------------------------------------------------------------------------
-// 1c) Reseau cinetique de l'aldicarbe -- VERSION "COMPOSANTS INDEPENDANTS"
+// 1c) Aldicarb kinetic network -- "INDEPENDENT COMPONENTS" VERSION
 //
 //   A(ldicarb) --k1--> SO(Sulfoxide) --k2--> SO2(Sulfone)
 //      | k3                 | k4                 | k5
 //      v                    v                    v
 //    Ox(ime)          SOox(Sulfoxide_ox)    SO2ox(Sulfone_ox)
 //
-// Les 6 formes sont ici de vraies primary entities : chacune a son propre bilan
-// de masse (donc sa colonne dans la matrice stoechiometrique, donc son transport).
-// Cette classe ne fait que calculer les VITESSES NETTES <nom>.d, en mol/l par
-// unite de temps (jours si les k sont en 1/jour), a partir des totaux courants.
+// The 6 forms are true primary entities here: each one has its own mass
+// balance (hence its column in the stoichiometric matrix, hence its transport).
+// This class only computes the NET RATES <name>.d, in mol/l per
+// time unit (days if k is in 1/day), from the current totals.
 //
 //   dA/dt     = -(k1+k3) A
 //   dOx/dt    = +k3 A
@@ -3776,28 +3776,28 @@ D = m
 //   dSO2/dt   = +k2 SO - k5 SO2
 //   dSO2ox/dt = +k5 SO2
 //
-// L'integration sur dt est faite par le code appelant (operator splitting) :
-// c'est lui qui possede la boucle en temps. Voir aldicarb_step.py pour une
-// integration EXACTE (exponentielle de matrice), inconditionnellement stable.
+// The integration over dt is done by the calling code (operator splitting):
+// it owns the time loop. See aldicarb_step.py for an
+// EXACT integration (matrix exponential), unconditionally stable.
 //
-// <phase> = phase du bilan de masse des primary entities ("literbulk" dans un
-// fichier genere par le GUI, "tot" dans un fichier ecrit a la main).
+// <phase> = mass balance phase of the primary entities ("literbulk" in a
+// file generated by the GUI, "tot" in a hand-written file).
 //----------------------------------------------------------------------------------------------------------------------------
 
-// Version courte : constantes par defaut
+// Short version: default constants
 @class: aldicarb_rates(A, Ox, SO, SOox, SO2, SO2ox, phase){
    @aldicarb_rates(<A>, <Ox>, <SO>, <SOox>, <SO2>, <SO2ox>, <phase>, 0.36, 0.024, 0.2, 0.01, 0.0524)
 }
 
-// Version complete : les 5 constantes de vitesse sont donnees dans le fichier
-// chimie, elles ne sont donc PAS des variables d'entree du couplage.
+// Full version: the 5 rate constants are given in the chemistry
+// file, so they are NOT input variables of the coupling.
 @class: aldicarb_rates(A, Ox, SO, SOox, SO2, SO2ox, phase, k1, k2, k3, k4, k5){
 
-   @Var: kin.k1 <k1>      // Aldicarb  -> Sulfoxide      (1/j)
-   @Var: kin.k2 <k2>      // Sulfoxide -> Sulfone        (1/j)
-   @Var: kin.k3 <k3>      // Aldicarb  -> Oxime          (1/j)
-   @Var: kin.k4 <k4>      // Sulfoxide -> Sulfoxide_ox   (1/j)
-   @Var: kin.k5 <k5>      // Sulfone   -> Sulfone_ox     (1/j)
+   @Var: kin.k1 <k1>      // Aldicarb  -> Sulfoxide      (1/d)
+   @Var: kin.k2 <k2>      // Sulfoxide -> Sulfone        (1/d)
+   @Var: kin.k3 <k3>      // Aldicarb  -> Oxime          (1/d)
+   @Var: kin.k4 <k4>      // Sulfoxide -> Sulfoxide_ox   (1/d)
+   @Var: kin.k5 <k5>      // Sulfone   -> Sulfone_ox     (1/d)
 
    @globalvar: <A>.<phase>   0
    @globalvar: <SO>.<phase>  0
@@ -3812,19 +3812,19 @@ D = m
    @Var: kin.r4 0         // SO -> SOox
    @Var: kin.r5 0         // SO2-> SO2ox
 
-   // totaux courants, bornes a zero
+   // current totals, bounded at zero
    @Calc:(1, "kin.cA   = if({<A>.<phase>}   > 1e-30, {<A>.<phase>},   0)")
    @Calc:(1, "kin.cSO  = if({<SO>.<phase>}  > 1e-30, {<SO>.<phase>},  0)")
    @Calc:(1, "kin.cSO2 = if({<SO2>.<phase>} > 1e-30, {<SO2>.<phase>}, 0)")
 
-   // vitesses des 5 reactions
+   // rates of the 5 reactions
    @Calc:(1, "kin.r1 = {kin.k1} * {kin.cA}")
    @Calc:(1, "kin.r2 = {kin.k2} * {kin.cSO}")
    @Calc:(1, "kin.r3 = {kin.k3} * {kin.cA}")
    @Calc:(1, "kin.r4 = {kin.k4} * {kin.cSO}")
    @Calc:(1, "kin.r5 = {kin.k5} * {kin.cSO2}")
 
-   // vitesses nettes par composant (mol/l par unite de temps)
+   // net rates per component (mol/l per time unit)
    @globalvar: <A>.d     0
    @globalvar: <Ox>.d    0
    @globalvar: <SO>.d    0
@@ -3842,19 +3842,19 @@ D = m
 
 
 //----------------------------------------------------------------------------------------------------------------------------
-// 1d) Reseau cinetique de l'aldicarbe -- AVANCEMENT FAIT PAR ORCHESTRA
+// 1d) Aldicarb kinetic network -- TIME STEPPING DONE BY ORCHESTRA
 //
 //   A(ldicarb) --k1--> SO(Sulfoxide) --k2--> SO2(Sulfone)
 //      | k3                 | k4                 | k5
 //      v                    v                    v
 //    Ox(ime)          SOox(Sulfoxide_ox)    SO2ox(Sulfone_ox)
 //
-//   ENTREES : <nom>.c0   concentration de chaque forme au depart (mol/l)
-//             time       temps ecoule, EN HEURES
-//   SORTIES : <nom>.ct   concentration de chaque forme apres "time"
+//   INPUTS : <name>.c0   initial concentration of each form (mol/l)
+//             time        elapsed time, IN HOURS
+//   OUTPUTS: <name>.ct   concentration of each form after "time"
 //
-// Le systeme est triangulaire : solution exacte pour un etat initial QUELCONQUE
-// (indispensable, chaque maille arrive avec un melange des 6 formes).
+// The system is triangular: exact solution for ANY initial state
+// (required, each cell comes with a mixture of the 6 forms).
 // lam1 = k1+k3, lam2 = k2+k4, lam3 = k5, dij = lami - lamj, ei = exp(-lami*time),
 // q = k1 A0 / d12 :
 //
@@ -3863,20 +3863,20 @@ D = m
 //   SO2   = SO20 e3 + k2 [ (SO0+q)(e3-e2)/d23 - q (e3-e1)/d13 ]
 //   Ox    = Ox0   + k3 A0 (1-e1)/lam1
 //   SOox  = SOox0 + k4 [ (SO0+q)(1-e2)/lam2 - q (1-e1)/lam1 ]
-//   SO2ox = total entrant - (les cinq autres)          <- masse conservee exactement
+//   SO2ox = total input - (the five others)            <- mass exactly conserved
 //
-// Exact quel que soit "time" : on peut donc soit balayer une serie d'instants
-// depuis un meme etat initial (une ligne d'entree par instant -> toute la courbe
-// en un appel), soit avancer pas a pas dans une boucle de transport
-// (time = longueur du pas, .ct du pas precedent reinjecte dans .c0).
+// Exact for any "time": one can either sweep a series of times
+// from the same initial state (one input line per time -> the whole curve
+// in one call), or step forward in a transport loop
+// (time = step length, .ct of the previous step fed back into .c0).
 //
-// IMPORTANT -- ce bloc est un GRAPHE ACYCLIQUE : aucune variable n'est a la fois
-// lue et ecrite, aucune n'est reaffectee. Le resultat ne depend donc pas de
-// l'ordre dans lequel ORCHESTRA evalue les expressions d'un meme stage. Il
-// n'utilise ni les inconnues du solveur ni les concentrations speciees : c'est
-// de l'arithmetique pure sur les variables d'entree.
+// IMPORTANT -- this block is an ACYCLIC GRAPH: no variable is both
+// read and written, none is reassigned. The result therefore does not depend on
+// the order in which ORCHESTRA evaluates the expressions of a stage. It
+// uses neither the solver unknowns nor the speciated concentrations: it is
+// pure arithmetic on the input variables.
 //
-// ATTENTION : lam1, lam2, lam3 doivent etre distincts (pas de racine double).
+// WARNING: lam1, lam2, lam3 must be distinct (no double root).
 //----------------------------------------------------------------------------------------------------------------------------
 
 @class: aldicarb_step(A, Ox, SO, SOox, SO2, SO2ox){
@@ -3885,38 +3885,38 @@ D = m
 
 @class: aldicarb_step(A, Ox, SO, SOox, SO2, SO2ox, k1, k2, k3, k4, k5){
 
-   // ---- variables de NOEUD (une valeur par maille) --------------------------------
-   // @GlobalVar et non @Var : seules les variables globales sont stockees par maille
-   // et echangees avec l'exterieur. Avec un simple @Var elles seraient partagees par
-   // toutes les mailles d'un meme appel set_and_calculate_multi.
-   @GlobalVar: time 0        // INPUT : temps ecoule, en heures.
-                             //   NB : toujours ecrit {time} dans les expressions,
-                             //   la forme nue ne lit pas la variable de noeud.
-                             //   ATTENTION : cette declaration doit etre la SEULE du
-                             //   systeme. Ne pas redeclarer "time" dans le .inp.
+   // ---- NODE variables (one value per cell) ---------------------------------------
+   // @GlobalVar and not @Var: only global variables are stored per cell
+   // and exchanged with the caller. With a plain @Var they would be shared by
+   // all the cells of one set_and_calculate_multi call.
+   @GlobalVar: time 0        // INPUT: elapsed time, in hours.
+                             //   NB: always written {time} in the expressions,
+                             //   the bare form does not read the node variable.
+                             //   WARNING: this must be the ONLY declaration in the
+                             //   system. Do not declare "time" again in the .inp.
 
-   @GlobalVar: kin_version 0 // OUTPUT : marqueur de version, doit ressortir a 5
-   @GlobalVar: kin_time_echo 0 // OUTPUT : recopie de kin_time telle que VUE par le calcul.
-                             //   Sonde de diagnostic : elle n'est JAMAIS une entree, donc
-                             //   sa lecture est fiable. Si elle ressort a 0 alors que vous
-                             //   passez 2, l'entree kin_time n'arrive pas au calculateur.
-   @GlobalVar: kin_lam1_echo 0 // OUTPUT : lam1 = k1+k3, doit valoir 0.0233333 (1/h)
+   @GlobalVar: kin_version 0 // OUTPUT: version marker, must come out as 5
+   @GlobalVar: kin_time_echo 0 // OUTPUT: copy of kin_time as SEEN by the calculation.
+                             //   Diagnostic probe: it is NEVER an input, so
+                             //   reading it is reliable. If it comes out as 0 while you
+                             //   pass 2, the kin_time input does not reach the calculator.
+   @GlobalVar: kin_lam1_echo 0 // OUTPUT: lam1 = k1+k3, must be 0.0233333 (1/h)
 
-   @GlobalVar: <A>.c0     0        // INPUT : concentrations de depart (mol/l)
+   @GlobalVar: <A>.c0     0        // INPUT: initial concentrations (mol/l)
    @GlobalVar: <Ox>.c0    0
    @GlobalVar: <SO>.c0    0
    @GlobalVar: <SOox>.c0  0
    @GlobalVar: <SO2>.c0   0
    @GlobalVar: <SO2ox>.c0 0
 
-   @GlobalVar: <A>.ct     0        // OUTPUT : concentrations apres "time"
+   @GlobalVar: <A>.ct     0        // OUTPUT: concentrations after "time"
    @GlobalVar: <Ox>.ct    0
    @GlobalVar: <SO>.ct    0
    @GlobalVar: <SOox>.ct  0
    @GlobalVar: <SO2>.ct   0
    @GlobalVar: <SO2ox>.ct 0
 
-   // les 5 constantes restent locales : elles sont identiques pour toutes les mailles
+   // the 5 constants stay local: they are the same for every cell
    @Var: kstep.k1 <k1>       // Aldicarb  -> Sulfoxide      (1/h)
    @Var: kstep.k2 <k2>       // Sulfoxide -> Sulfone        (1/h)
    @Var: kstep.k3 <k3>       // Aldicarb  -> Oxime          (1/h)
@@ -3946,7 +3946,7 @@ D = m
    @GlobalVar: kstep.w2 0
    @GlobalVar: kstep.reste 0
 
-   // ---- valeurs propres -------------------------------------------------------------
+   // ---- eigenvalues ----------------------------------------------------------------
    @Calc:(1, "kin_version = 5")
    @Calc:(1, "kin_time_echo = {time}")
    @Calc:(1, "kstep.lam1 = {kstep.k1} + {kstep.k3}")
@@ -3957,7 +3957,7 @@ D = m
    @Calc:(1, "kstep.d13 = {kstep.lam1} - {kstep.lam3}")
    @Calc:(1, "kstep.d23 = {kstep.lam2} - {kstep.lam3}")
 
-   // ---- exponentielles --------------------------------------------------------------
+   // ---- exponentials ----------------------------------------------------------------
    @Calc:(1, "kstep.x1 = -1 * {kstep.lam1} * {time}")
    @Calc:(1, "kstep.x2 = -1 * {kstep.lam2} * {time}")
    @Calc:(1, "kstep.x3 = -1 * {kstep.lam3} * {time}")
@@ -3965,7 +3965,7 @@ D = m
    @Calc:(1, "kstep.e2 = exp({kstep.x2})")
    @Calc:(1, "kstep.e3 = exp({kstep.x3})")
 
-   // ---- termes communs --------------------------------------------------------------
+   // ---- common terms ----------------------------------------------------------------
    @Calc:(1, "kstep.tot0 = {<A>.c0} + {<Ox>.c0} + {<SO>.c0} + {<SOox>.c0} + {<SO2>.c0} + {<SO2ox>.c0}")
    @Calc:(1, "kstep.q  = {kstep.k1} * {<A>.c0} / {kstep.d12}")
    @Calc:(1, "kstep.sq = {<SO>.c0} + {kstep.q}")
@@ -3991,7 +3991,7 @@ D = m
    @Calc:(1, "kstep.w2 = {kstep.q} * (1 - {kstep.e1}) / {kstep.lam1}")
    @Calc:(1, "<SOox>.ct = {<SOox>.c0} + {kstep.k4} * ({kstep.w1} - {kstep.w2})")
 
-   // ---- Sulfone_ox : par difference, la masse totale est conservee exactement --------
+   // ---- Sulfone_ox: by difference, the total mass is exactly conserved --------------
    @Calc:(1, "kstep.reste = {kstep.tot0} - {<A>.ct} - {<Ox>.ct} - {<SO>.ct} - {<SOox>.ct} - {<SO2>.ct}")
    @Calc:(1, "<SO2ox>.ct = if({kstep.reste} > 0, {kstep.reste}, 0)")
 }

@@ -1,7 +1,7 @@
+"""pycte interface to PhreeqcRM: speciation of commMtrx with the phreeqcrm package."""
 import os
 import re
 import time
-
 import numpy as np
 import pandas as pd
 
@@ -30,8 +30,6 @@ TIME_UNITS = timeUnits.SECONDS
 
 
 def _reprs(values):
-    """[repr(v) for v in values.tolist()] of a 1-D float64 array: written at once by pycte._floatText (same text), or by
-    repr without it."""
     if phreeqc._floatText is not None and values.dtype == np.float64 and values.ndim == 1:
         return phreeqc._floatText.texts(values)
     return list(map(repr, values.tolist()))
@@ -48,7 +46,6 @@ _state = None
 
 
 def resetPhreeqcRM(verbose=False):
-    """Releases the PhreeqcRM instance and its processes (end of run)."""
     global _state
     if _state is None:
         return False
@@ -62,14 +59,12 @@ def resetPhreeqcRM(verbose=False):
 
 
 def _checked(rm, result, what):
-    """Result of a PhreeqcRM method; RuntimeError if it failed."""
     if result is not None and result < 0:
         raise RuntimeError(f"PhreeqcRM : {what} failed :\n{rm.GetErrorString().strip()}")
     return result
 
 
 def _run(rm, calls):
-    """Runs the calls on rm until one fails -> (results, RunCells times)."""
     results, wall, cpu = [], 0.0, 0.0
     for method, args, what in calls:
         ref, refProcess = time.perf_counter(), time.process_time()
@@ -84,7 +79,6 @@ def _run(rm, calls):
 
 
 def _worker(connection, cells, spec):
-    """Worker process: PhreeqcRM instance of `cells` cells running the calls it receives."""
     try:
         rm = _create(cells, spec)
         connection.send(('ok', None))
@@ -102,8 +96,6 @@ def _worker(connection, cells, spec):
 
 
 class _Workers:
-    """Processes each holding the PhreeqcRM instance of a block of cells (speciationThreads > 1)."""
-
     def __init__(self, n, processes, spec):
         import multiprocessing
         size, extra = divmod(n, processes)
@@ -138,7 +130,6 @@ class _Workers:
         return replies
 
     def run(self, calls):
-        """Sends each process the calls of its cells -> [reply of _run]."""
         for connection, (a, b) in zip(self.connections, self.bounds):
             try:
                 connection.send(calls(a, b))
@@ -162,7 +153,6 @@ class _Workers:
 
 
 def _ranges(cells):
-    """[0, 1, 2, 5] -> '0-2 5'."""
     parts, start, previous = [], None, None
     for cell in cells:
         if start is None:
@@ -178,23 +168,19 @@ def _ranges(cells):
 
 
 def timeFactor(unit):
-    """Seconds in one timeUnit."""
     return timeUnits.secondsPerUnit(unit)
 
 
 def totalsMode(centralDict):
-    """Whether the totals (SOLUTION_MODIFY) path is used: solMod or MultiCompoundTransport."""
     return bool(centralDict.get('solMod') or centralDict.get('MultiCompoundTransport'))
 
 
 def crossSpeciation(centralDict):
-    """Speciation crossDependencies in PhreeqC format, or None."""
     block = centralDict['crossDependencies']['speciation']
     return block if block['total'] else None
 
 
 def extract(centralDict):
-    """Database extraction, as for chemistryModule = 'phreeqc'."""
     start = time.perf_counter()
     print("Extracting PhreeqC database", end=" ", flush=True)
     primToSecSpecies, sol, phases, surf, exch, fixed, trspt = extractDB.phreeqcDBextraction(
@@ -218,7 +204,6 @@ def extract(centralDict):
 
 
 def _kinetics(centralDict):
-    """(KINETICS blocks, {species: rate name}, kinetic phases) of the configuration."""
     if not centralDict.get('kinetics'):
         return None, {}, []
     species = centralDict.get('kineticsSpecies') or []
@@ -229,7 +214,6 @@ def _kinetics(centralDict):
 
 
 def _checkOptions(centralDict, species, totals):
-    """ValueError for the options and species PhreeqcRM does not handle."""
     cd = centralDict
     reasons = [key for key in ('preliminaryEquilibrium', 'speciationCharge') if cd.get(key)]
     crossSpc = crossSpeciation(cd)
@@ -245,7 +229,6 @@ def _checkOptions(centralDict, species, totals):
 
 
 def _bootstrap(centralDict, species, kinBlocks, kinRates):
-    """InitialPhreeqc input holding every element of the system."""
     cd = centralDict
     used = {p for s in species for p, coeff in cd['primToSecSpecies'].get(s, {}).items() if coeff}
     text = "SOLUTION 1\n-units mol/kgw\n" + "".join(f"\t{e} 1e-10\n" for e in _elements(cd)) + "END\n"
@@ -256,10 +239,8 @@ def _bootstrap(centralDict, species, kinBlocks, kinRates):
     if surfaces:
         text += "SURFACE 1\n" + "".join(f"\t{m} 1e-10 100 1\n" for m in surfaces) + "-no_edl\nEND\n"
     phases = [p for p in cd['primarySpecies']['phases'] if p in used]
-    # pseudo-phases of fixedPhases with their reactant (NaOH ...) : FindComponents sees the elements of the reactant.
-    # A redox pseudo-phase (reaction e- = e-, Fix_pe) is left out : FindComponents reads the elements of the phase
-    # formula and fails on e- ('unexpected character, e') ; its reactant (O2) only holds O and H, components anyway.
-    # It is still written in EQUILIBRIUM_PHASES at every step (_reactantsText).
+
+
     fixed = [f for f in phreeqc.fixedPhaseSpecs(cd.get('fixedPhases')) if f[4].split('=')[0].strip() != 'e-']
     allFixed = [f[0] for f in phreeqc.fixedPhaseSpecs(cd.get('fixedPhases'))]
     if phases or (cd.get('fixpH') and 'Fix_ph' not in allFixed) or fixed:
@@ -275,7 +256,6 @@ def _bootstrap(centralDict, species, kinBlocks, kinRates):
 
 
 def _charge(name):
-    """Charge at the end of a species name ('SO4-2' -> -2)."""
     match = re.search(r'([+-])(\d*)$', name)
     if not match:
         return 0.0
@@ -283,7 +263,6 @@ def _charge(name):
 
 
 def _surfaceMasterCharges(chemPath, masters):
-    """{surface master: charge of its master species} from the database."""
     formulas, current = {}, None
     with open(chemPath, encoding='latin-1') as f:
         for line in f:
@@ -305,7 +284,6 @@ def _surfaceMasterCharges(chemPath, masters):
 
 
 def _surfaceColumns(centralDict, species):
-    """Surface species columns -> {column: (sites, charge, charge of the sites in master form)}."""
     cd = centralDict
     masters = [m for m in cd['primarySpecies']['surface']
                if any(m in cd['primToSecSpecies'].get(s, {}) for s in species)]
@@ -323,13 +301,11 @@ def _surfaceColumns(centralDict, species):
 
 
 def _elements(centralDict):
-    """Dissolved elements of the system (H and O excluded)."""
     elements = list(dict.fromkeys(s.split('(')[0] for s in centralDict['primarySpecies']['solution']))
     return [e for e in elements if e not in ('H', 'O', 'H2O', 'E', 'e', 'Alkalinity', 'pH', 'ph', 'pe')]
 
 
 def _spec(centralDict, species, kinBlocks, kinRates, totals):
-    """Data of _create: database, totals mode, KNOBS, RATES, elements, temperature."""
     cd = centralDict
     rates = cd.get('kineticRates')
     if rates:
@@ -343,14 +319,11 @@ def _spec(centralDict, species, kinBlocks, kinRates, totals):
         'knobs': phreeqc.knobsText(cd.get('knobs')),
         'rates': rates or None,
         'bootstrap': _bootstrap(cd, species, kinBlocks, kinRates),
-        'temperature': float(cd.get('tempDefault', 298.15)) - 273.15,     # °C for PhreeqcRM, tempDefault in K
+        'temperature': float(cd.get('tempDefault', 298.15)) - 273.15,
     }
 
 
 def _phreeqcrm():
-    """phreeqcrm module. Its SWIG wrappers raise DeprecationWarnings at import ('builtin type SwigPyPacked has no
-    __module__ attribute'), which were counted as warnings of the run: silenced. Missing package: ImportError with the
-    fix, when the run is set up."""
     import warnings
     try:
         with warnings.catch_warnings():
@@ -363,7 +336,6 @@ def _phreeqcrm():
 
 
 def _create(n, spec):
-    """PhreeqcRM instance (one thread) of n cells."""
     phreeqcrm = _phreeqcrm()
     totals = spec['totals']
     rm = phreeqcrm.PhreeqcRM(n, 1)
@@ -381,10 +353,10 @@ def _create(n, spec):
     rm.SetSaturationUser(ones)
     rm.SetRepresentativeVolume(ones)
     rm.SetDensityUser(ones)
-    # ASCII form of the path: the PhreeqcRM library does not open a path with accents on Windows (Données)
+
     _checked(rm, rm.LoadDatabase(extractDB.asciiPath(spec['chemPath'])), f"loading the database {spec['chemPath']}")
     _checked(rm, rm.RunString(True, True, True, "PRINT\n-warnings 0\nEND\n"), "PRINT -warnings 0")
-    knobs = spec['knobs']     # same keyword as phreeqc.py ; kept by the workers for every RunCells
+    knobs = spec['knobs']
     if knobs:
         _checked(rm, rm.RunString(True, True, False, knobs), f"knobs (KNOBS block)\n{knobs}")
     if spec['rates']:
@@ -399,7 +371,6 @@ def _create(n, spec):
 
 
 def setup(centralDict):
-    """Checks the options and creates the PhreeqcRM instance(s) of the run."""
     global _state
     cd = centralDict
     start = time.perf_counter()
@@ -512,7 +483,6 @@ def setup(centralDict):
 
 
 def _addSurfaces(centralDict, st, comm, siteDefined, conc, content):
-    """Adds to conc what the surface species give back to the solution."""
     components = st['components']
     for s, (sites, charge, siteCharge) in st['surfaceColumns'].items():
         amount = comm[s].to_numpy(dtype=float)
@@ -525,7 +495,6 @@ def _addSurfaces(centralDict, st, comm, siteDefined, conc, content):
 
 
 def _speciesConcentrations(centralDict, st, comm, n):
-    """Species mode: species concentrations (species x cells)."""
     cd = centralDict
     water = (np.asarray(cd['water'], dtype=float) if cd.get('water') is not None and cd.get('water') is not False
              else np.ones(n))
@@ -538,7 +507,6 @@ def _speciesConcentrations(centralDict, st, comm, n):
 
 
 def _speciesComponents(centralDict, st, comm, siteDefined, n):
-    """Species mode with surfaces: components of the species plus surface contributions."""
     species = _speciesConcentrations(centralDict, st, comm, n)
     conc = st['speciesStoichiometry'] @ species
     _addSurfaces(centralDict, st, comm, siteDefined, conc, content=True)
@@ -551,7 +519,6 @@ def _speciesComponents(centralDict, st, comm, siteDefined, n):
 
 
 def _componentConcentrations(centralDict, st, comm, primary, siteDefined, n):
-    """Totals mode: component concentrations for SetConcentrations (as SOLUTION_MODIFY)."""
     cd = centralDict
     components = st['components']
     zeros = np.zeros(n)
@@ -571,23 +538,22 @@ def _componentConcentrations(centralDict, st, comm, primary, siteDefined, n):
         if p in primary:
             values = np.asarray(primary[p], dtype=float)
             conc[st['elementRow'][element]] += np.where(values > cutoff, values, 0.0)
-    # the charge of the surface species goes back to the solution with the coupled charge balance ; without it the
-    # solution gets charge 0, the whole system being neutral (as -cb 0 in phreeqc.py)
+
+
     if charge in comm.columns:
         _addSurfaces(cd, st, comm, siteDefined, conc, content=False)
     return conc
 
 
 def _reactantsText(centralDict, st, primary, n):
-    """InitialPhreeqc input of the reactants of each cell."""
     cd = centralDict
     cutoffs = cd['cutoffs']
     defined = {key: np.zeros(n, dtype=bool) for key, _, _, _ in REACTANTS}
     blocks = [[] for _ in range(n)]
 
     exchange = [(x, np.asarray(primary[x], dtype=float)) for x in cd['primarySpecies']['exchange'] if x in primary]
-    # amounts written once per column, repr(float(values[i])) (_reprs): the same text, without converting a numpy
-    # scalar per cell
+
+
     for x, values in exchange:
         amounts = _reprs(values)
         for i in np.flatnonzero(values > cutoffs['exchange']).tolist():
@@ -605,21 +571,21 @@ def _reactantsText(centralDict, st, primary, n):
             line = f"Fix_ph {cd['fixpH']}\n"
             for i in range(n):
                 lines[i].append(line)
-        # pseudo-phases of fixedPhases, rewritten at every call in every cell (same as phreeqc.py) : the reservoir
-        # of reactant is the same at every step and the target SI is held, as Fix_H+ / Fix_pe in a PhreeqC TRANSPORT
+
+
         for name, si, reactant, amount, _ in fixed:
             line = f"{name} {si} {reactant + ' ' if reactant else ''}{amount}\n"
             for i in range(n):
                 lines[i].append(line)
-        # lines of the phases, phase by phase: f"\t{p} {SI} {amount!r}  {reversibility}\n" for the cells above the
-        # cutoff, "" for the others (a line is never empty: "" adds nothing to the text of a cell)
+
+
         phaseLines = []
         for p, values in phases:
             above = (values > cutoffs['phases']).tolist()
             if any(above):
                 head, tail = f"\t{p} {cd['SI'][p]} ", f"  {cd['mineralReversibility'][p]}\n"
                 phaseLines.append([head + amount + tail if there else "" for amount, there in zip(_reprs(values), above)])
-        # text of each cell: its fixpH / fixedPhases lines, then the lines of its phases in the order of the phases
+
         texts = map("".join, zip(*phaseLines)) if phaseLines else [""] * n
         for i, text in enumerate(texts):
             if lines[i] or text:
@@ -632,7 +598,7 @@ def _reactantsText(centralDict, st, primary, n):
     if cd.get('kinetics') and cd['dtStep'] > 0:
         kinBlocks, kinRates = st['kinBlocks'], st['kinRates']
         amounts = {k: np.asarray(primary[k], dtype=float) for k in kinRates}
-        # initial amounts (engine.py): M0 of the rate laws, -m = current amount (see phreeqc.kineticsText)
+
         initial = cd.get('kineticsM0')
         m0 = ({k: initial[k].to_numpy(dtype=float) for k in kinRates if k in initial}
               if initial is not None and len(initial) == n else None)
@@ -662,7 +628,6 @@ def _reactantsText(centralDict, st, primary, n):
 
 
 def _stepCalls(step, a, b):
-    """PhreeqcRM calls of a step for the cells a to b - 1."""
     calls = [(step['transfer'], (step['conc'][:, a:b].ravel(),), step['transfer'])]
     text = "".join(step['blocks'][a:b])
     if text:
@@ -692,14 +657,12 @@ RUN_CALLS = [('RunCells', (), "RunCells"), ('GetSelectedOutputHeadings', (), "Ge
 
 
 def _execute(st, calls):
-    """Runs calls(a, b) on the instance or on each worker process."""
     if st['workers'] is None:
         return [_run(st['rm'], calls(0, st['n']))]
     return st['workers'].run(calls)
 
 
 def _selectedOutputText(centralDict, st, kineticsRan):
-    """SELECTED_OUTPUT of phreeqc.py for PhreeqcRM."""
     cd = centralDict
     phases = cd['primarySpecies']['phases']
     mctTotals = cd.get('mctTotals') if cd.get('MultiCompoundTransport') else None
@@ -739,9 +702,8 @@ def _selectedOutputText(centralDict, st, kineticsRan):
 
 
 def _fatal(centralDict, message):
-    """Raises the PhreeqcRM error (written to warning.log by engine.main)."""
     cd = centralDict
-    raise RuntimeError(f"PhreeqcRM : time step n°{cd['lStep'] + 1}, t={cd['tStep']}{cd['timeUnit']}, "
+    raise RuntimeError(f"PhreeqcRM : time step #{cd['lStep'] + 1}, t={cd['tStep']}{cd['timeUnit']}, "
                        f"PID={os.getpid()} : fatal PhreeqcRM error, batch aborted :\n{message}")
 
 
@@ -772,8 +734,7 @@ def spct(centralDict):
         conc, transfer = _speciesConcentrations(cd, st, comm, n), 'SpeciesConcentrations2Module'
     selected = _selectedOutputText(cd, st, kineticsRan)
 
-    # temperature of the cells, in °C for PhreeqcRM: column coupled as tk (K), whatever its alias; otherwise
-    # tempDefault (K), set once by setup
+
     names = crossDependenciesManager.byQuantity(cd['crossDependencies']['speciation'], 'input')
     temp = atm = None
     if 'tk' in names:
@@ -820,7 +781,6 @@ def spct(centralDict):
     kineticPhases = st['kineticPhases']
     phases = cd['primarySpecies']['phases']
     def source(c):
-        """New value of the commMtrx column c : (rmOutput or comm, column, multiplied by the water mass)."""
         if c in crossOut:
             return rmOutput, c, False
         if c in crossIn or c in crossTrspt or c not in species:

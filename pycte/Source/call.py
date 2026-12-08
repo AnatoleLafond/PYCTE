@@ -1,5 +1,4 @@
 """pycte interface to nativeSpeciation: spct(centralDict) equilibrates commMtrx, split between workers."""
-
 import concurrent.futures
 import difflib
 import os
@@ -26,14 +25,11 @@ _speciationProcesses = None
 
 
 def resetProcesses():
-    """End of run: the choice between worker processes and a single process is made again at the next run."""
     global _speciationProcesses
     _speciationProcesses = None
 
 
 def _chooseProcesses(centralDict, calcWall, nProcs):
-    """After a single-process call with warm start: worker processes kept only if their gain over the remaining steps
-    exceeds their cost."""
     global _speciationProcesses
     remaining = max(len(centralDict.get('dtpycte') or []) - centralDict.get('lStep', 0), 1)
     gain = remaining * (calcWall * (1.0 - 1.0 / nProcs) - _PROCESS_CALL_COST) - _PROCESS_START_COST
@@ -59,7 +55,6 @@ def writeTime(tps, arr=2):
 
 
 def buildConfig(centralDict) -> Config:
-    """centralDict['chemistry'] (only 'elements' required) -> solver Config."""
     chem = centralDict.get('chemistry', {})
     database = chem.get('chemPath', centralDict.get('chemPath'))
     if database is None:
@@ -89,9 +84,6 @@ def buildConfig(centralDict) -> Config:
 
 
 def checkColumns(centralDict):
-    """Species mode: a coupled species (systemSpecies) without a role in the chemical system is transported as an inert
-    tracer, untouched by the speciation (MultiCompoundTransport: multiCompoundSetup refuses it): warning listing them
-    (a misspelled name shows there; tracers or species of elements left out of chemistry['elements'] are allowed)."""
     cfg = buildConfig(centralDict)
     if cfg.comp:
         return
@@ -113,7 +105,6 @@ def checkColumns(centralDict):
 
 
 def multiCompoundSetup(centralDict, transportedGiven=False):
-    """MultiCompoundTransport: commMtrx, boundaries and renewal solutions converted to component totals."""
     cd = centralDict
     cfg = buildConfig(cd)
     temperature = 298.15 if isinstance(cfg.temperature, str) else float(cfg.temperature)
@@ -187,8 +178,6 @@ def multiCompoundSetup(centralDict, transportedGiven=False):
 
 
 def speciation_native(centralDict, commMtrx, u_start=None, want_totals=True):
-    """Equilibrates one slice of commMtrx (tuple of speciation_xGEMS, plus warm start and water mass). want_totals: the
-    frame of the component totals (written to the speciation output only), otherwise None."""
     cfg = buildConfig(centralDict)
     output, info = equilibrate_dataframe(commMtrx, cfg, n_procs=1, u_start=u_start, want_totals=want_totals)
     return (output, info['component_totals'], info['statuses'],
@@ -196,20 +185,14 @@ def speciation_native(centralDict, commMtrx, u_start=None, want_totals=True):
             info['water_mass'])
 
 
-# keys of centralDict read by speciation_native and the functions it calls (buildConfig) in a worker process
-# (tests/test_worker_dicts.py checks that the list holds every key they read): with speciationThreads > 1 the workers
-# receive these keys only, instead of the whole dictionary (dtpycte, ~370 kB for 100 000 steps, the transport settings
-# and arrays, the state of the other solvers ...), pickled at every call for every process
 WORKER_KEYS = frozenset({'MultiCompoundTransport', 'chemPath', 'chemistry', 'molesStorage'})
 
 
 def _workerDict(centralDict):
-    """centralDict as the workers read it: the WORKER_KEYS, in the order of centralDict (the same objects)."""
     return {k: v for k, v in centralDict.items() if k in WORKER_KEYS}
 
 
 def _task(args):
-    """Worker entry point, at module level so it can be pickled."""
     return speciation_native(*args)
 
 
@@ -227,7 +210,7 @@ def spct(centralDict):
     if not (isinstance(uStart, np.ndarray) and uStart.ndim == 2 and len(uStart) == len(commMtrx)):
         uStart = None
     nProcs = requested if _speciationProcesses else 1
-    # component totals built only for the speciation output (the only place they are written)
+
     wantTotals = outputManager.wanted(centralDict, 'speciation')
 
     if nProcs > 1:
@@ -236,7 +219,7 @@ def spct(centralDict):
         split = [commMtrx.iloc[i:i + chunk_size] for i in starts]
         uSplit = [None if uStart is None else uStart[i:i + chunk_size] for i in starts]
 
-        light = _workerDict(centralDict)            # what the workers read, not the whole dictionary
+        light = _workerDict(centralDict)
         executor = warningManager.executor(nProcs)
         futures = [warningManager.submit(executor, _task, (light, chunk, u, wantTotals))
                    for chunk, u in zip(split, uSplit)]
@@ -262,10 +245,9 @@ def spct(centralDict):
     if not commMtrxSpct.columns.equals(commMtrx.columns):
         commMtrxSpct = commMtrxSpct[commMtrx.columns]
 
-    # a node that did not converge (every initial guess tried) stops the run: its row would otherwise keep the values
-    # before the speciation, coupled as if they were a result
+
     lStep = int(centralDict.get('lStep', 0))
-    failed = [f"nativeSpeciation, node n°{i}, time step n°{lStep + 1}, "
+    failed = [f"nativeSpeciation, node #{i}, time step #{lStep + 1}, "
               f"t={centralDict.get('tStep', 0.0)}{centralDict.get('timeUnit', '')} : {message}"
               for i, message in enumerate(statusList) if message]
     if failed:
@@ -295,8 +277,8 @@ def spct(centralDict):
             centralDict.get("nativeSpeciationCalcTime_WallClock", 0.0) + calcWallClock,
         "nativeSpeciationCalcTime_ProcessorTime":
             centralDict.get("nativeSpeciationCalcTime_ProcessorTime", 0.0) + calcPrcsTime,
-        # interface: what is neither calculation nor initialisation (the chemical system built at the first call is
-        # initialisation, as for the other solvers; it was counted in both)
+
+
         "nativeSpeciationInterfTime_WallClock":
             centralDict.get("nativeSpeciationInterfTime_WallClock", 0.0)
             + elapsed - calcWallClock - init,

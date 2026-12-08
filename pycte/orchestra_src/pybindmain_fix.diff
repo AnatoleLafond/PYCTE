@@ -1,0 +1,25 @@
+diff --git a/src/pybindmain.cpp b/src/pybindmain.cpp
+index 7a61f62..ebeab5b 100644
+--- a/src/pybindmain.cpp
++++ b/src/pybindmain.cpp
+@@ -136,7 +136,8 @@ public:
+     // This version passes references  to the input and output arrays, so no copying involved
+     // https://zingale.github.io/phy504/cxx-python-sum.html
+     //
+-    void set_and_calculate_multi_2(py::array_t<double> i, int nrThreads, int memoryOption, py::array_t<double>& o), py::arg().noconvert() {
++    // void set_and_calculate_multi_2(py::array_t<double> i, int nrThreads, int memoryOption, py::array_t<double>& o), py::arg().noconvert() {
++	void set_and_calculate_multi_2(py::array_t<double> i, int nrThreads, int memoryOption, py::array_t<double>& o) {
+         auto input  = i.unchecked<>();         
+         auto output = o.mutable_unchecked<>(); 
+ 
+@@ -252,7 +253,9 @@ PYBIND11_MODULE(PyORCHESTRA, m) {
+         .def("set_and_calculate_single", &ORCHESTRA::set_and_calculate_single)
+         .def("set_and_calculate_single_2", &ORCHESTRA::set_and_calculate_single_2)
+         .def("set_and_calculate_multi", &ORCHESTRA::set_and_calculate_multi)
+-        .def("set_and_calculate_multi_2", &ORCHESTRA::set_and_calculate_multi_2)
++		.def("set_and_calculate_multi_2", &ORCHESTRA::set_and_calculate_multi_2,
++			py::arg("i"), py::arg("nrThreads"), py::arg("memoryOption"), py::arg("o").noconvert())
++        //.def("set_and_calculate_multi_2", &ORCHESTRA::set_and_calculate_multi_2)
+         .def("stop", &ORCHESTRA::stop);
+ };
+         

@@ -1,26 +1,4 @@
-"""Named solver instances (solverInstances): the same solver several times in one run, each instance with its own
-settings, its own transported species and its own state, called by its name in OSdefined.
-
-    solverInstances = {
-        'nativeTransport1': {'module': 'nativeTransport', 'diffCoeff': 1e-9, ...},
-        'nativeTransport2': {'module': 'nativeTransport', 'transportedSpecies': ['TK'], 'diffCoeff': 1e-6,
-                             'boundaryConditions': ['constant', 'closed'], 'firstBoundary': {'TK': 320}},
-        'phreeqc':          {'module': 'phreeqc'},
-    }
-    OSdefined = [(1, 'nativeTransport2'), (1, 'nativeTransport1'), (1, 'phreeqc')]
-
-Rules
-- 'module' names the solver (chemistryModule / transportModule names); the other keys are pycte settings of this
-  instance: they win over the setting of the whole run, which wins over the default;
-- a role (speciation, transport) without an instance in solverInstances keeps chemistryModule / transportModule
-  (one instance named after its solver);
-- a role with several instances needs OSdefined, which calls each instance by its name (otherwise: error);
-- transportedSpecies of an instance: a list of columns, as for a single transport (default: the species marked
-  mobile by the database extraction); a column may be transported by several instances (each call transports it);
-- isolation: an instance of a role with several instances keeps in its own store every key of centralDict that its
-  set-up creates or changes and every key that its calls create; they are in centralDict only during its calls.
-  The keys of SHARED (exchanges between solvers) stay common.
-"""
+"""Named solver instances: the same solver several times in one run, each called by its name in OSdefined."""
 import contextlib
 import copy
 import difflib
@@ -32,7 +10,7 @@ try:
 except ImportError:
     import keywordValidation
 
-# settings of the whole run, read before the solvers are set up (or by the coupling loop): not per instance
+
 GLOBAL_ONLY = frozenset({
     'solverInstances', 'chemistryModule', 'transportModule', 'operatorSplitting', 'OSdefined',
     'maxTime', 'timeStep', 'dtpycte', 'timeUnit', 'output', 'outputFormat', 'intermediateOutput', 'comsolVTU',
@@ -41,11 +19,13 @@ GLOBAL_ONLY = frozenset({
     'firstStepEquilibrium', 'preliminaryEquilibrium', 'nonTrivialDecomposition', 'MultiCompoundTransport',
     'renewal', 'iterTol', 'iterAtol', 'iterMaxIter', 'iterRelax', 'iterAnderson', 'iterSinkMax', 'iterSinkMode',
 })
-# settings of the whole run that an instance may change for itself (read by the solver from centralDict)
+
 CORE_OVERRIDES = frozenset({'speciationThreads', 'transportThreads'})
-# solvers without state at module level (session, licence, process pool, work folder): may be used several times
-MULTI_INSTANCE_SOLVERS = frozenset({'nativeTransport', 'nativeKinetics'})
-# keys exchanged between solvers: common to every instance (never in the store of an instance)
+
+MULTI_INSTANCE_SOLVERS = frozenset({'nativeTransport', 'nativeKinetics', 'monod'})
+
+KINETIC_STEPS = frozenset({'monod'})
+
 SHARED = frozenset({'commMtrx', 'cellWaterMass', 'molesStorage', 'saturationColumn', 'gasVolumeColumn',
                     'warningNbr', 'extractDBTime'})
 
@@ -70,23 +50,19 @@ def _roles():
 
 
 class Instance:
-    """One solver of the coupling: label (name in OSdefined), solver (canonical name), role ('speciation' or
-    'transport'), block (its own settings), declared (given in solverInstances)."""
-
     def __init__(self, label, solver, role, block=None, declared=False):
         self.label, self.solver, self.role = label, solver, role
         self.block = dict(block or {})
         self.declared = declared
         self.launcher = None
-        self.own = None             # private keys (isolated instance); None: its keys stay in centralDict
-        self.scoped = None          # ScopedSettings of the instance
+        self.own = None
+        self.scoped = None
 
     def __repr__(self):
         return f"Instance({self.label!r}, {self.solver}, {self.role})"
 
 
 def solverOf(module):
-    """Solver name (chemistryModule / transportModule) -> (role, canonical name)."""
     engine = _engine()
     if not isinstance(module, str):
         raise ValueError(f"'module' = {module!r} : expected the name of a solver (text), e.g. 'nativeTransport'")
@@ -108,7 +84,6 @@ def _solverNamed(label):
 
 
 def parse(value):
-    """solverInstances -> [Instance] (declared, in the given order); ValueError listing every problem."""
     if not isinstance(value, dict) or not value:
         raise ValueError("expected a dict {name: {'module': solver, setting: value, ...}}, e.g. "
                          "{'nativeTransport2': {'module': 'nativeTransport', 'transportedSpecies': ['TK']}}")
@@ -167,13 +142,10 @@ def parse(value):
 
 
 def check(value):
-    """keywordValidation rule of solverInstances."""
     parse(value)
 
 
 class ScopedSettings:
-    """Settings seen by one instance: its block, then the settings of the run, then the default."""
-
     def __init__(self, settings, instance):
         self._settings, self._instance = settings, instance
         self.read = set()
@@ -201,14 +173,16 @@ class ScopedSettings:
 
 
 def build(declared, chemistry, transport):
-    """Every instance of the run: the declared ones, and one implicit instance (named after its solver) for a role
-    without declared instance. chemistry / transport: solver of the role without declared instance."""
     instances = list(declared)
     for role, solver in (('speciation', chemistry), ('transport', transport)):
         if not any(i.role == role for i in instances):
             instances.append(Instance(solver, solver, role))
-    # speciation first (set up first: the database extraction gives the mobile species)
-    return [i for i in instances if i.role == 'speciation'] + [i for i in instances if i.role == 'transport']
+
+
+    speciation = [i for i in instances if i.role == 'speciation']
+    speciation = ([i for i in speciation if i.solver not in KINETIC_STEPS]
+                  + [i for i in speciation if i.solver in KINETIC_STEPS])
+    return speciation + [i for i in instances if i.role == 'transport']
 
 
 def byRole(instances, role):
@@ -216,13 +190,10 @@ def byRole(instances, role):
 
 
 def several(instances):
-    """Roles with more than one instance."""
     return [role for role in ('speciation', 'transport') if len(byRole(instances, role)) > 1]
 
 
 def setup(centralDict, instance, isolate, function):
-    """Runs the set-up `function()` of `instance`; isolated instance: the keys it creates or changes (but SHARED)
-    go to its own store and centralDict gets back its previous values."""
     before = dict(centralDict)
     if isolate:
         centralDict['solverInstance'] = instance.label
@@ -249,8 +220,6 @@ def setup(centralDict, instance, isolate, function):
 
 @contextlib.contextmanager
 def context(centralDict, instance):
-    """centralDict as seen by `instance` during the block: its own keys in, back to its store at the end; the keys
-    created meanwhile (but SHARED) belong to the instance."""
     own = instance.own
     if own is None:
         yield centralDict
@@ -276,7 +245,6 @@ def context(centralDict, instance):
 
 
 def launcher(instance):
-    """Launcher of `instance` for the coupling schemes: runs in its context, returns nothing to merge."""
     if instance.own is None:
         return instance.launcher
 
@@ -291,14 +259,12 @@ def launcher(instance):
 
 
 def value(centralDict, instance, key, default=None):
-    """Value of `key` for `instance` (its store, or centralDict)."""
     if instance.own is not None and key in instance.own:
         return instance.own[key]
     return centralDict.get(key, default)
 
 
 def unread(instances):
-    """Settings given in a block and never read by its solver: [(label, solver, [names])]."""
     out = []
     for i in instances:
         if i.scoped is None:

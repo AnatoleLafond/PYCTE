@@ -26,7 +26,6 @@ WATER_PER_KG = 55.50868
 
 
 def setup(centralDict, groups):
-    """Checks the renewal keyword (before the MultiCompoundTransport conversion)."""
     comm = centralDict['commMtrx']
     nNodes = len(comm)
     totalsLater = bool(centralDict.get('MultiCompoundTransport'))
@@ -63,7 +62,7 @@ def setup(centralDict, groups):
             _error(f"{name} : 'times' must be a non-empty list of numbers")
         if np.any(np.diff(times) <= 0):
             _error(f"{name} : 'times' must be strictly increasing (got {times})")
-        # a time after the last step (another unit than timeUnit, a typo) would never be applied
+
         end = float(centralDict['dtpycte'][-1]) if len(centralDict.get('dtpycte') or []) else None
         late = [t for t in times if end is not None and t > end + 1e-9 * max(abs(end), 1.0)]
         if late:
@@ -93,7 +92,6 @@ def setup(centralDict, groups):
 
 
 def finalize(centralDict):
-    """Stores the initial conditions and checks the fresh solutions on the final commMtrx columns."""
     comm = centralDict['commMtrx']
     coords = set(centralDict.get('coord') or [])
     speciesCols = [s for s in centralDict['coupledVariables'] if s in comm.columns]
@@ -110,7 +108,6 @@ def finalize(centralDict):
 
 
 def _positions(frame, names):
-    """Positions of the columns `names` in `frame`; error if one is missing."""
     positions = frame.columns.get_indexer(names)
     missing = [name for name, position in zip(names, positions) if position < 0]
     if missing:
@@ -119,15 +116,11 @@ def _positions(frame, names):
 
 
 def apply(centralDict):
-    """Renews the groups due at the end of the step and logs the state before renewal."""
     t = float(centralDict['tStep'])
     comm = centralDict['commMtrx']
     initial = centralDict['renewalInitial']
     records = []
     for i, g in enumerate(centralDict['renewal']):
-        # times strictly increasing (setup): a time tr >= t + 4e-9.max(|t|, 1) is never due (tr - 1e-9.max(|tr|, 1)
-        # stays above t by ~3e-9.max(|t|, 1), far beyond rounding), so only the times below that bound are tested,
-        # with the same test: the same times due, without going through every pending time at every step
         times, start = g['times'], g['next']
         stop = bisect.bisect_left(times, t + 4e-9 * max(abs(t), 1.0), start)
         due = [tr for tr in times[start:stop] if t >= tr - 1e-9 * max(abs(tr), 1.0)]

@@ -1,15 +1,3 @@
-/* pycte._floatText: float64 values written as Python writes them (repr(float), the text of f"{x}", str(), and of
-   numpy's astype(str)), faster.
-
-   repr(x) of a float is the shortest decimal string that reads back as x (the closest one, ties to even), laid out as
-   'r' formatting does (fixed notation when the decimal point position is in (-4, 16], else d.ddde+XX, '.0' after an
-   integer, 'inf', '-inf', 'nan'). CPython finds the digits with David Gay's dtoa (~0.5 us per value here); the digits
-   are found here with Ryu (U. Adams, "Ryu: fast float-to-string conversion", PLDI 2018), which gives the same digits
-   (shortest, closest, ties to even), then laid out the same way. Same text, character for character: checked against
-   repr() and numpy on random bit patterns of every exponent and on the edge cases (tests/test_float_text.py).
-
-   texts(values) -> list of str          (1-D float64 buffer)
-   rows(values, sep, newline) -> str     (2-D float64 buffer: each row joined by sep and ended by newline) */
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
 #include <stdint.h>
@@ -28,7 +16,6 @@
 #define DOUBLE_EXPONENT_BITS 11
 #define DOUBLE_BIAS 1023
 
-/* high 64 bits and low 64 bits of a * b */
 static inline uint64_t umul128(uint64_t a, uint64_t b, uint64_t *high)
 {
 #if defined(FT_MSVC_X64)
@@ -51,7 +38,6 @@ static inline uint64_t umul128(uint64_t a, uint64_t b, uint64_t *high)
 #endif
 }
 
-/* (hi:lo) >> dist, 0 < dist < 64 */
 static inline uint64_t shiftright128(uint64_t lo, uint64_t hi, uint32_t dist)
 {
 #if defined(FT_MSVC_X64)
@@ -101,7 +87,6 @@ static inline uint64_t mulShiftAll64(uint64_t m, const uint64_t *mul, int32_t j,
     return mulShift64(4 * m, mul, j);
 }
 
-/* shortest decimal m * 10^e of the finite, non-zero double (ieeeMantissa, ieeeExponent) */
 static void d2d(uint64_t ieeeMantissa, uint32_t ieeeExponent, uint64_t *mantissa, int32_t *exponent)
 {
     int32_t e2, e10, removed = 0;
@@ -190,7 +175,7 @@ static void d2d(uint64_t ieeeMantissa, uint32_t ieeeExponent, uint64_t *mantissa
             }
         }
         if (vrIsTrailingZeros && lastRemovedDigit == 5 && vr % 2 == 0)
-            lastRemovedDigit = 4;           /* round to even when the exact value is ...50..0 */
+            lastRemovedDigit = 4;
         output = vr + ((vr == vm && (!acceptBounds || !vmIsTrailingZeros)) || lastRemovedDigit >= 5);
     } else {
         int roundUp = 0;
@@ -223,7 +208,6 @@ static void d2d(uint64_t ieeeMantissa, uint32_t ieeeExponent, uint64_t *mantissa
     *exponent = e10 + removed;
 }
 
-/* integers in [1, 2^53): their own digits */
 static int smallInt(uint64_t ieeeMantissa, uint32_t ieeeExponent, uint64_t *mantissa, int32_t *exponent)
 {
     uint64_t m2 = (1ull << DOUBLE_MANTISSA_BITS) | ieeeMantissa;
@@ -239,9 +223,7 @@ static int smallInt(uint64_t ieeeMantissa, uint32_t ieeeExponent, uint64_t *mant
     return 1;
 }
 
-/* ---- layout of repr(float): CPython format_float_short, mode 'r', Py_DTSF_ADD_DOT_0 ---- */
-
-#define FT_MAX_LENGTH 32        /* longest text: 24 characters (-1.2345678901234567e-308) */
+#define FT_MAX_LENGTH 32
 
 static int formatDouble(double value, char *out)
 {
@@ -271,7 +253,7 @@ static int formatDouble(double value, char *out)
     }
     if (!smallInt(ieeeMantissa, ieeeExponent, &mantissa, &exponent))
         d2d(ieeeMantissa, ieeeExponent, &mantissa, &exponent);
-    while (mantissa % 10 == 0) {        /* digits without trailing zeros, as dtoa gives them */
+    while (mantissa % 10 == 0) {
         mantissa /= 10;
         ++exponent;
     }
@@ -284,7 +266,7 @@ static int formatDouble(double value, char *out)
         for (i = 0; i < n; ++i)
             digits[i] = reversed[n - 1 - i];
     }
-    decpt = n + exponent;               /* value = 0.d1d2...dn * 10^decpt */
+    decpt = n + exponent;
     if (decpt <= -4 || decpt > 16) {
         int32_t e = decpt - 1;
         uint32_t a;
@@ -327,8 +309,6 @@ static int formatDouble(double value, char *out)
     return (int)(p - out);
 }
 
-/* ---- Python functions ---- */
-
 static int doubleBuffer(PyObject *obj, Py_buffer *view, int ndim)
 {
     const char *f;
@@ -353,7 +333,6 @@ static PyObject *asciiText(const char *text, Py_ssize_t length)
     return s;
 }
 
-/* texts(values) -> [repr(float(v)) for v in values] */
 static PyObject *texts(PyObject *self, PyObject *arg)
 {
     Py_buffer view;
@@ -383,7 +362,6 @@ static PyObject *texts(PyObject *self, PyObject *arg)
     return list;
 }
 
-/* rows(values, sep, newline) -> "".join(sep.join(map(repr, row)) + newline for row in values) */
 static PyObject *rows(PyObject *self, PyObject *args)
 {
     PyObject *values, *result = NULL;
@@ -410,8 +388,7 @@ static PyObject *rows(PyObject *self, PyObject *args)
         return PyErr_NoMemory();
     }
     p = text;
-    /* no Python object is touched while the text is written: the other threads (pycte computing while its output
-       thread writes the files) run meanwhile */
+
     Py_BEGIN_ALLOW_THREADS
     for (r = 0; r < nRows; ++r) {
         const char *row = (const char *)view.buf + r * view.strides[0];
@@ -430,7 +407,7 @@ static PyObject *rows(PyObject *self, PyObject *args)
     Py_END_ALLOW_THREADS
     PyBuffer_Release(&view);
     {
-        /* sep and newline are ASCII in pycte ('\t', os.linesep); otherwise decoded as UTF-8 */
+
         int ascii = 1;
         Py_ssize_t k;
         for (k = 0; k < sepLength && ascii; ++k)
