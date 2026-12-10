@@ -12,6 +12,7 @@ import numpy as np
 import re
 import copy
 import types
+import uuid
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
@@ -1141,7 +1142,9 @@ def _speciationXGEMS(centralDict, setting, run):
     "xGEMSInterfTime_WallClock": 0,
     "xGEMSInitTime" : 0,
     "xGEMSTotalTime" : 0,
-    "xGEMSModule" : None,})
+    "xGEMSModule" : None,
+    "xGEMSSolverMode" : (setting("xGEMSSolverMode", None) or '').strip().lower() or None,
+    "xGEMSRunId" : uuid.uuid4().hex,})
 
     from . import extractDB
 

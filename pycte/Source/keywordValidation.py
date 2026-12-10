@@ -568,6 +568,7 @@ RULES = {
     "pHdefault": NUMBER,
     "tempDefault": Custom(_kelvin, "a temperature in K (298.15 for 25 °C)"),
     "pressureDefault": POSITIVE,
+    "xGEMSSolverMode": Optional(Choice(('aia', 'sia', 'aop', 'sop', 'hop', 'shp'))),
     "densityPhreeqC": Optional(NON_NEGATIVE),
     "electrodeDistance": Anything(), "catholyte": Anything(), "anolyte": Anything(), "solModCharge": Anything(),
     "water": Optional(AnyOf(Bool(), Nodes(POSITIVE), text="False or one water mass (kg) per cell")),
