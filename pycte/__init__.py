@@ -29,7 +29,7 @@ _RECOGNIZED_SETTINGS = (
     "masterSpecies", "solutionSpecies", "masterExchange", "exchangeSpecies",
     "masterSurface", "surfaceSpecies", "kineticRates", "kinetics",
     "userVarBool", "userVarList", "solMod", "step_divide", "speciesCharge",
-    "speciationCharge", "pHdefault", "tempDefault", "pressureDefault", "electrodeDistance",
+    "speciationCharge", "pHdefault", "tempDefault", "pressureDefault", "xGEMSSolverMode", "electrodeDistance",
     "catholyte", "anolyte", "solModCharge", "water",
     "supplementarySolution", "surfaceCounterIons", "molesStorage",
 

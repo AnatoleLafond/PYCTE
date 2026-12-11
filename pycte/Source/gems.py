@@ -201,6 +201,9 @@ def xgemsModule():
 
 _enginesMade = set()
 _directPaths = {}
+_engines = {}          # engines of the current run, kept between the time steps (one set per worker process)
+_enginesRun = None
+WARM_MODES = ('sia', 'sop', 'shp')   # these modes start from the engine's last answer: one engine per cell
 
 
 def _directEnginePath(enginePath):
@@ -235,30 +238,49 @@ def workingCopy(chemPath, runFolder):
     return work / source.name
 
 
-def speciation_xGEMS(centralDict,commMtrx):
-    enginePath = Path(centralDict.get('gemsEnginePath') or centralDict['chemPath'])
-    module = xgemsModule()
+def _newEngine(module, enginePath, mode):
     direct = _directEnginePath(enginePath) if id(module) in _enginesMade else None
     if direct is not None:
-        ref = time.perf_counter()
         engine = module.ChemicalEngine(direct)
-        init = time.perf_counter() - ref
     else:
-        chem_dir = enginePath.parent
         _cwd = os.getcwd()
         try:
-            os.chdir(chem_dir)
+            os.chdir(enginePath.parent)
             if hasattr(module, 'set_failure_report'):
                 module.set_failure_report(True, 3, 0)
-            ref = time.perf_counter()
-
-
             name = enginePath.name
             engine = module.ChemicalEngine(name if name.isascii() else extractDB.asciiPath(enginePath))
-            init = time.perf_counter() - ref
         finally:
             os.chdir(_cwd)
         _enginesMade.add(id(module))
+    if mode is not None:
+        if not hasattr(engine, 'setSolverMode'):
+            raise ValueError(f"xGEMSSolverMode = {mode!r} : this xGEMS has no solver modes, install a newer version")
+        engine.setSolverMode(mode)
+    return engine
+
+
+def speciation_xGEMS(centralDict,commMtrx):
+    enginePath = Path(centralDict.get('gemsEnginePath') or centralDict['chemPath'])
+    module = xgemsModule()
+    mode = centralDict.get('xGEMSSolverMode')
+    warm = mode in WARM_MODES
+    global _enginesRun
+    if _enginesRun != centralDict.get('xGEMSRunId'):
+        _engines.clear()
+        _enginesRun = centralDict.get('xGEMSRunId')
+    init = 0
+
+    def engineFor(cell):
+        nonlocal init
+        key = (str(enginePath), mode, cell if warm else None)
+        if key not in _engines:
+            ref = time.perf_counter()
+            _engines[key] = _newEngine(module, enginePath, mode)
+            init += time.perf_counter() - ref
+        return _engines[key]
+
+    engine = engineFor(commMtrx.index[0])
 
     crossSpc = centralDict['crossDependencies']['speciation']
     crossTotal = crossSpc['total']
@@ -372,6 +394,8 @@ def speciation_xGEMS(centralDict,commMtrx):
     take = (np.array([speciesPosition[key] for key in lookup], dtype=np.intp)
             if all(key in speciesPosition and key not in updateKeys for key in lookup) else None)
     for k, index in enumerate(commMtrx_primSpecies.index):
+        if warm:
+            engine = engineFor(index)
         ref = time.perf_counter()
         state = (temperature[k], pressure[k], list(totals[k]))
         status = engine.equilibrate(*state)
@@ -460,7 +484,7 @@ def speciation_xGEMS(centralDict,commMtrx):
 WORKER_KEYS = frozenset({
     'MultiCompoundTransport', 'chemPath', 'commMtrx', 'coord', 'coupledVariables', 'crossDependencies', 'fixedSpecies',
     'gemsEnginePath', 'gemsGrid', 'gemsSpecies', 'independentComponents', 'lStep', 'mobileSpecies', 'pressureDefault',
-    'primToSecSpecies', 'speciesByClass', 'tStep', 'tempDefault', 'timeUnit',
+    'primToSecSpecies', 'speciesByClass', 'tStep', 'tempDefault', 'timeUnit', 'xGEMSRunId', 'xGEMSSolverMode',
 })
 
 
