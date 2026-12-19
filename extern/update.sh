@@ -16,6 +16,7 @@ cd "$(dirname "$0")/.."
 for arg in "$@"; do
     name=${arg%%=*}
     path=extern/$name
+    [ "$name" = eigen ] && path=extern/include/eigen3   # the folder name eigen3 is needed by xGEMS
     url=$(git config -f .gitmodules "submodule.$path.url") || { echo "unknown submodule: $name" >&2; exit 1; }
     [ -e "$path/.git" ] || git submodule update --init --depth 1 "$path"
 

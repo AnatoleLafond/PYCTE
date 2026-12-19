@@ -10,12 +10,12 @@
 	path = extern/spdlog
 	url = https://github.com/gabime/spdlog.git
 	shallow = true
-[submodule "extern/eigen"]
-	path = extern/eigen
-	url = https://gitlab.com/libeigen/eigen.git
-	shallow = true
 [submodule "extern/optima"]
 	path = extern/optima
 	url = https://github.com/gemshub/optima.git
 	shallow = true
 	branch = optima_develop
+[submodule "extern/include/eigen3"]
+	path = extern/include/eigen3
+	url = https://gitlab.com/libeigen/eigen.git
+	shallow = true
