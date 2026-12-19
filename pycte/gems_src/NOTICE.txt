@@ -15,8 +15,9 @@ The sources are not kept in pycte. They are git submodules in extern/, each at a
   optima_develop, commit 088bdaf (no release tag yet). Folder Optima/ is used. Copyright (C) 2020-2024 Allan Leal.
   The source file headers give the GNU General Public License, version 3 or later; the LICENSE.md of the repository
   holds the GNU Lesser General Public License, version 2.1 (extern/optima/LICENSE.md).
-- extern/eigen : Eigen 3.4.0, https://gitlab.com/libeigen/eigen, tag 3.4.0 (commit 3147391). Folder Eigen/ is used
-  (header-only). Mozilla Public License 2.0 (extern/eigen/COPYING.MPL2).
+- extern/include/eigen3 : Eigen 3.4.0, https://gitlab.com/libeigen/eigen, tag 3.4.0 (commit 3147391). Folder Eigen/ is
+  used (header-only). The folder name eigen3 is needed: xGEMS includes <eigen3/Eigen/Core>. Mozilla Public License 2.0
+  (extern/include/eigen3/COPYING.MPL2).
 - extern/spdlog : spdlog 1.16.0, https://github.com/gabime/spdlog, tag v1.16.0 (commit 486b555). Folder include/ is
   used (header-only), with its bundled fmt 12.0.0. MIT License (extern/spdlog/LICENSE,
   extern/spdlog/include/spdlog/fmt/bundled/fmt.license.rst).
