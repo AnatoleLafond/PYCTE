@@ -11,6 +11,10 @@ The sources are not kept in pycte. They are git submodules in extern/, each at a
 - extern/xGEMS : xGEMS 2.4.0, https://github.com/gemshub/xGEMS, tag v2.4.0 (commit 7cfec90). Folders xGEMS/ and
   python/src/xgems/ are used. Copyright (C) 2018-2025 Allan Leal, Dmitrii Kulik, G.D. Miron, S. Dmytriieva.
   GNU General Public License, version 3 or later (COPYING).
+- extern/optima : Optima, https://github.com/gemshub/optima (the gemshub fork, which GEMS3K 5.4 needs), branch
+  optima_develop, commit 088bdaf (no release tag yet). Folder Optima/ is used. Copyright (C) 2020-2024 Allan Leal.
+  The source file headers give the GNU General Public License, version 3 or later; the LICENSE.md of the repository
+  holds the GNU Lesser General Public License, version 2.1 (extern/optima/LICENSE.md).
 - extern/eigen : Eigen 3.4.0, https://gitlab.com/libeigen/eigen, tag 3.4.0 (commit 3147391). Folder Eigen/ is used
   (header-only). Mozilla Public License 2.0 (extern/eigen/COPYING.MPL2).
 - extern/spdlog : spdlog 1.16.0, https://github.com/gabime/spdlog, tag v1.16.0 (commit 486b555). Folder include/ is
@@ -21,12 +25,15 @@ The sources are unchanged. The sdist contains only the folders that are used.
 
 Build: without ThermoFun (NO_THERMOFUN; xGEMS and GEMS3K CMake option USE_THERMOFUN=OFF): the standard thermodynamic
 properties are interpolated in the T/P grid of the -dch.dat file, as written by GEMS-Selektor; ThermoFun and
-ChemicalFun are then not needed. Without Optima (GEMS3K CMake option USE_OPTIMA_SOLVER=OFF, the default): only the
-solver modes aia and sia are available. xGEMS stops with an error for the Optima modes (aop, sop, hop, shp).
-Same definitions as the xGEMS CMake build: NODEARRAYLEVEL, IPMGEMPLUGIN. Eigen is used by GEMS3K (from 5.x) and xGEMS.
+ChemicalFun are then not needed. With Optima (USE_OPTIMA_SOLVER, as the GEMS3K CMake option USE_OPTIMA_SOLVER=ON):
+all solver modes are available (aia, sia, aop, sop, hop, shp). Without extern/optima, pycte.PyxGEMS is built without
+Optima: xGEMS then stops with an error for the modes aop, sop, hop and shp.
+Same definitions as the xGEMS CMake build: NODEARRAYLEVEL, IPMGEMPLUGIN. Eigen is used by GEMS3K (from 5.x), xGEMS
+and Optima.
 spdlog and fmt are used header-only: the module needs no fmt.dll / spdlog.dll.
 
 To get the sources after a clone: git submodule update --init (or clone with --recurse-submodules).
 To use another version: check out its tag in the submodule (git -C extern/GEMS3K fetch --depth 1 origin tag v5.4.2,
 then git -C extern/GEMS3K checkout v5.4.2), commit the submodule change, and update this file. Check that the new
-xGEMS asks for this GEMS3K version.
+xGEMS asks for this GEMS3K version, and that the Optima commit is the one GEMS3K is tested with (OPTIMA_REF in
+.github/workflows/ci-build.yml of GEMS3K).
