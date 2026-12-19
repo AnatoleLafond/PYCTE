@@ -33,7 +33,9 @@ and Optima.
 spdlog and fmt are used header-only: the module needs no fmt.dll / spdlog.dll.
 
 To get the sources after a clone: git submodule update --init (or clone with --recurse-submodules).
-To use another version: check out its tag in the submodule (git -C extern/GEMS3K fetch --depth 1 origin tag v5.4.2,
-then git -C extern/GEMS3K checkout v5.4.2), commit the submodule change, and update this file. Check that the new
-xGEMS asks for this GEMS3K version, and that the Optima commit is the one GEMS3K is tested with (OPTIMA_REF in
-.github/workflows/ci-build.yml of GEMS3K).
+To use other versions: run extern/update.sh. Without arguments, it moves GEMS3K and xGEMS to their newest release
+tags and Optima to the newest commit of optima_develop. With arguments, it moves only the named submodules, for example
+extern/update.sh GEMS3K=v5.4.1 eigen=3.4.0. The versions are stored in the commit of extern/, not in a file. The
+script stages the change; build, test, update this file, then commit. Check that the new xGEMS asks for this GEMS3K
+version, and that the Optima commit is the one GEMS3K is tested with (OPTIMA_REF in .github/workflows/ci-build.yml of
+GEMS3K). A manual run of the wheels workflow with the option "latest" builds with the newest versions, without a commit.
