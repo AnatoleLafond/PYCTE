@@ -204,6 +204,9 @@ _directPaths = {}
 _engines = {}          # engines of the current run, kept between the time steps (one set per worker process)
 _enginesRun = None
 WARM_MODES = ('sia', 'sop', 'shp')   # these modes start from the engine's last answer: one engine per cell
+OK_STATUS = (2, 6, 11, 15, 23, 27)
+_seeds = {}            # (engine file, mode, T, P, amounts) of a cell's first call -> result of the first cell that solved it
+_newCells = set()      # engine keys that have not solved yet
 
 
 def _directEnginePath(enginePath):
@@ -268,6 +271,8 @@ def speciation_xGEMS(centralDict,commMtrx):
     global _enginesRun
     if _enginesRun != centralDict.get('xGEMSRunId'):
         _engines.clear()
+        _seeds.clear()
+        _newCells.clear()
         _enginesRun = centralDict.get('xGEMSRunId')
     init = 0
 
@@ -277,6 +282,8 @@ def speciation_xGEMS(centralDict,commMtrx):
         if key not in _engines:
             ref = time.perf_counter()
             _engines[key] = _newEngine(module, enginePath, mode)
+            if warm:
+                _newCells.add(key)
             init += time.perf_counter() - ref
         return _engines[key]
 
@@ -398,6 +405,13 @@ def speciation_xGEMS(centralDict,commMtrx):
             engine = engineFor(index)
         ref = time.perf_counter()
         state = (temperature[k], pressure[k], list(totals[k]))
+        # a new cell starts warm from the result of a cell that solved the same input, not cold
+        seedKey = None
+        startFrom = getattr(engine, 'startFromDbrJsonString', None)
+        if warm and callable(startFrom) and (str(enginePath), mode, index) in _newCells:
+            seedKey = (str(enginePath), mode, state[0], state[1], tuple(state[2]))
+            if seedKey in _seeds:
+                startFrom(_seeds[seedKey])
         status = engine.equilibrate(*state)
         if status in (4, 8):
             first = status
@@ -409,6 +423,10 @@ def speciation_xGEMS(centralDict,commMtrx):
                                     f"t={centralDict['tStep']}{centralDict['timeUnit']}, PID={os.getpid()} : "
                                     f"{gemsStatus[first]} ; retried with the other initial approximation : {gemsStatus[status]}")
 
+        if seedKey is not None:
+            _newCells.discard((str(enginePath), mode, index))
+            if seedKey not in _seeds and status in OK_STATUS:
+                _seeds[seedKey] = engine.writeDbrToJsonString()
         calcTime += time.perf_counter() - ref
 
         nodeAmounts = engine.speciesAmounts()
