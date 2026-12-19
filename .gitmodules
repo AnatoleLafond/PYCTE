@@ -1,0 +1,16 @@
+[submodule "extern/GEMS3K"]
+	path = extern/GEMS3K
+	url = https://github.com/gemshub/GEMS3K.git
+	shallow = true
+[submodule "extern/xGEMS"]
+	path = extern/xGEMS
+	url = https://github.com/gemshub/xGEMS.git
+	shallow = true
+[submodule "extern/spdlog"]
+	path = extern/spdlog
+	url = https://github.com/gabime/spdlog.git
+	shallow = true
+[submodule "extern/eigen"]
+	path = extern/eigen
+	url = https://gitlab.com/libeigen/eigen.git
+	shallow = true

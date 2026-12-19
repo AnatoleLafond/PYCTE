@@ -13,10 +13,14 @@ ORCHESTRA_SRC = Path("pycte") / "orchestra_src"
 sources = sorted(p.as_posix() for p in ORCHESTRA_SRC.glob("*.cpp"))  # sorted: reproducible builds
 
 # GEMS3K (LGPL 3) and xGEMS (GPL 3) of the GEMS team, without ThermoFun (see pycte/gems_src/NOTICE.txt), built as
-# pycte.PyxGEMS. Eigen and spdlog (with its bundled fmt) are header-only: no DLL, nothing to conflict with.
+# pycte.PyxGEMS. The sources are git submodules in extern/, each at a release tag (git submodule update --init).
+# Eigen and spdlog (with its bundled fmt) are header-only: no DLL, nothing to conflict with.
 # optional, as ORCHESTRA
-GEMS_SRC = Path("pycte") / "gems_src"
-gemsSources = sorted(p.as_posix() for d in ("GEMS3K", "xGEMS", "python") for p in (GEMS_SRC / d).glob("*.cpp"))
+EXTERN = Path("extern")
+GEMS_DIRS = (EXTERN / "GEMS3K" / "GEMS3K", EXTERN / "xGEMS" / "xGEMS", EXTERN / "xGEMS" / "python" / "src" / "xgems")
+gemsSources = sorted(p.as_posix() for d in GEMS_DIRS for p in d.glob("*.cpp"))
+if not gemsSources:
+    print("pycte: extern/ is empty (run: git submodule update --init), pycte.PyxGEMS is not built", file=sys.stderr)
 gemsArgs = ["/utf-8"] if sys.platform == "win32" else ["-Wno-deprecated", "-Wno-ignored-attributes"]
 
 # reader of the PhreeqC selected output (C code of pycte, pycte/phreeqc_src), built as pycte._phreeqcRow: a row in one
@@ -28,23 +32,27 @@ PHREEQC_SRC = Path("pycte") / "phreeqc_src"
 # ORCHESTRA: without it, the Python formatting
 TEXT_SRC = Path("pycte") / "text_src"
 
+gemsExtensions = [
+    Pybind11Extension(
+        "pycte.PyxGEMS",
+        gemsSources,
+        include_dirs=[(EXTERN / "GEMS3K").as_posix(), (EXTERN / "GEMS3K" / "GEMS3K").as_posix(),
+                      (EXTERN / "xGEMS").as_posix(), (EXTERN / "eigen").as_posix(),
+                      (EXTERN / "spdlog" / "include").as_posix()],
+        define_macros=[("NODEARRAYLEVEL", None), ("IPMGEMPLUGIN", None), ("NO_THERMOFUN", None),
+                       ("NOMINMAX", None), ("_CRT_SECURE_NO_WARNINGS", None)],
+        extra_compile_args=gemsArgs,
+        cxx_std=20,
+        optional=True,
+    ),
+] if gemsSources else []
+
 setup(
     ext_modules=[
         Pybind11Extension(
             "pycte.PyORCHESTRA",
             sources,
             include_dirs=[ORCHESTRA_SRC.as_posix()],
-            optional=True,
-        ),
-        Pybind11Extension(
-            "pycte.PyxGEMS",
-            gemsSources,
-            include_dirs=[GEMS_SRC.as_posix(), (GEMS_SRC / "GEMS3K").as_posix(), (GEMS_SRC / "include").as_posix(),
-                          (GEMS_SRC / "include" / "eigen3").as_posix()],
-            define_macros=[("NODEARRAYLEVEL", None), ("IPMGEMPLUGIN", None), ("NO_THERMOFUN", None),
-                           ("NOMINMAX", None), ("_CRT_SECURE_NO_WARNINGS", None)],
-            extra_compile_args=gemsArgs,
-            cxx_std=20,
             optional=True,
         ),
         Extension(
@@ -58,6 +66,6 @@ setup(
             include_dirs=[TEXT_SRC.as_posix()],
             optional=True,
         ),
-    ],
+    ] + gemsExtensions,
     cmdclass={"build_ext": build_ext},
 )
