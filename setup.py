@@ -19,6 +19,11 @@ sources = sorted(p.as_posix() for p in ORCHESTRA_SRC.glob("*.cpp"))  # sorted: r
 EXTERN = Path("extern")
 GEMS_DIRS = (EXTERN / "GEMS3K" / "GEMS3K", EXTERN / "xGEMS" / "xGEMS", EXTERN / "xGEMS" / "python" / "src" / "xgems")
 gemsSources = sorted(p.as_posix() for d in GEMS_DIRS for p in d.glob("*.cpp"))
+# Optima (gemshub fork) compiled into the same module: the solver modes aop, sop, hop and shp
+OPTIMA_SRC = EXTERN / "optima"
+optimaSources = sorted(p.as_posix() for p in (OPTIMA_SRC / "Optima").glob("*.cpp"))
+gemsMacros = [("NODEARRAYLEVEL", None), ("IPMGEMPLUGIN", None), ("NO_THERMOFUN", None), ("NOMINMAX", None),
+              ("_CRT_SECURE_NO_WARNINGS", None)] + ([("USE_OPTIMA_SOLVER", None)] if optimaSources else [])
 if not gemsSources:
     print("pycte: extern/ is empty (run: git submodule update --init), pycte.PyxGEMS is not built", file=sys.stderr)
 gemsArgs = ["/utf-8"] if sys.platform == "win32" else ["-Wno-deprecated", "-Wno-ignored-attributes"]
@@ -35,12 +40,11 @@ TEXT_SRC = Path("pycte") / "text_src"
 gemsExtensions = [
     Pybind11Extension(
         "pycte.PyxGEMS",
-        gemsSources,
+        gemsSources + optimaSources,
         include_dirs=[(EXTERN / "GEMS3K").as_posix(), (EXTERN / "GEMS3K" / "GEMS3K").as_posix(),
-                      (EXTERN / "xGEMS").as_posix(), (EXTERN / "eigen").as_posix(),
+                      (EXTERN / "xGEMS").as_posix(), OPTIMA_SRC.as_posix(), (EXTERN / "eigen").as_posix(),
                       (EXTERN / "spdlog" / "include").as_posix()],
-        define_macros=[("NODEARRAYLEVEL", None), ("IPMGEMPLUGIN", None), ("NO_THERMOFUN", None),
-                       ("NOMINMAX", None), ("_CRT_SECURE_NO_WARNINGS", None)],
+        define_macros=gemsMacros,
         extra_compile_args=gemsArgs,
         cxx_std=20,
         optional=True,

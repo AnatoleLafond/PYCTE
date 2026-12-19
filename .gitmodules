@@ -14,3 +14,8 @@
 	path = extern/eigen
 	url = https://gitlab.com/libeigen/eigen.git
 	shallow = true
+[submodule "extern/optima"]
+	path = extern/optima
+	url = https://github.com/gemshub/optima.git
+	shallow = true
+	branch = optima_develop
