@@ -206,6 +206,7 @@ _enginesRun = None
 WARM_MODES = ('sia', 'sop', 'shp')   # these modes start from the engine's last answer: one engine per cell
 OK_STATUS = (2, 6, 11, 15, 23, 27)
 _seeds = {}            # (engine file, mode, T, P, amounts) of a cell's first call -> result of the first cell that solved it
+                       # (a copy of that engine, or its result as DBR JSON text when this xGEMS cannot copy an engine)
 _newCells = set()      # engine keys that have not solved yet
 
 
@@ -276,14 +277,22 @@ def speciation_xGEMS(centralDict,commMtrx):
         _enginesRun = centralDict.get('xGEMSRunId')
     init = 0
 
-    def engineFor(cell):
+    # this xGEMS can copy an engine: a new cell becomes a copy of a solved cell with the same input;
+    # sop starts in fewer iterations from the result as DBR text than from a copy
+    canCopy = warm and mode != 'sop' and callable(getattr(module.ChemicalEngine, '__copy__', None))
+
+    def engineFor(cell, state=None):
         nonlocal init
         key = (str(enginePath), mode, cell if warm else None)
         if key not in _engines:
             ref = time.perf_counter()
-            _engines[key] = _newEngine(module, enginePath, mode)
-            if warm:
-                _newCells.add(key)
+            seed = _seeds.get((str(enginePath), mode, state[0], state[1], tuple(state[2]))) if state else None
+            if seed is not None and not isinstance(seed, str):
+                _engines[key] = module.ChemicalEngine(seed)
+            else:
+                _engines[key] = _newEngine(module, enginePath, mode)
+                if warm:
+                    _newCells.add(key)
             init += time.perf_counter() - ref
         return _engines[key]
 
@@ -401,16 +410,16 @@ def speciation_xGEMS(centralDict,commMtrx):
     take = (np.array([speciesPosition[key] for key in lookup], dtype=np.intp)
             if all(key in speciesPosition and key not in updateKeys for key in lookup) else None)
     for k, index in enumerate(commMtrx_primSpecies.index):
-        if warm:
-            engine = engineFor(index)
-        ref = time.perf_counter()
         state = (temperature[k], pressure[k], list(totals[k]))
+        if warm:
+            engine = engineFor(index, state)
+        ref = time.perf_counter()
         # a new cell starts warm from the result of a cell that solved the same input, not cold
         seedKey = None
         startFrom = getattr(engine, 'startFromDbrJsonString', None)
-        if warm and callable(startFrom) and (str(enginePath), mode, index) in _newCells:
+        if warm and (canCopy or callable(startFrom)) and (str(enginePath), mode, index) in _newCells:
             seedKey = (str(enginePath), mode, state[0], state[1], tuple(state[2]))
-            if seedKey in _seeds:
+            if isinstance(_seeds.get(seedKey), str):
                 startFrom(_seeds[seedKey])
         status = engine.equilibrate(*state)
         if status in (4, 8):
@@ -426,7 +435,7 @@ def speciation_xGEMS(centralDict,commMtrx):
         if seedKey is not None:
             _newCells.discard((str(enginePath), mode, index))
             if seedKey not in _seeds and status in OK_STATUS:
-                _seeds[seedKey] = engine.writeDbrToJsonString()
+                _seeds[seedKey] = module.ChemicalEngine(engine) if canCopy else engine.writeDbrToJsonString()
         calcTime += time.perf_counter() - ref
 
         nodeAmounts = engine.speciesAmounts()
