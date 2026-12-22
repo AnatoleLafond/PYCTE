@@ -1,0 +1,21 @@
+[submodule "extern/GEMS3K"]
+	path = extern/GEMS3K
+	url = https://github.com/gemshub/GEMS3K.git
+	shallow = true
+[submodule "extern/xGEMS"]
+	path = extern/xGEMS
+	url = https://github.com/gemshub/xGEMS.git
+	shallow = true
+[submodule "extern/spdlog"]
+	path = extern/spdlog
+	url = https://github.com/gabime/spdlog.git
+	shallow = true
+[submodule "extern/optima"]
+	path = extern/optima
+	url = https://github.com/gemshub/optima.git
+	shallow = true
+	branch = optima_develop
+[submodule "extern/include/eigen3"]
+	path = extern/include/eigen3
+	url = https://gitlab.com/libeigen/eigen.git
+	shallow = true

@@ -7,8 +7,8 @@ authors = [ { name = "Anatole Lafond"}]
 license = "Apache-2.0 AND GPL-3.0-or-later AND LGPL-3.0-or-later AND MPL-2.0 AND MIT AND (Apache-2.0 OR MIT) AND BSL-1.0"
 license-files = ["LICENSE.txt", "pycte/orchestra_src/LICENSE", "pycte/orchestra_src/NOTICE.txt",
                  "pycte/gems_src/NOTICE.txt", "pycte/gems_src/COPYING", "pycte/gems_src/COPYING.LESSER",
-                 "pycte/gems_src/include/eigen3/COPYING.MPL2", "pycte/gems_src/include/spdlog/LICENSE",
-                 "pycte/gems_src/include/spdlog/fmt/bundled/fmt.license.rst"]
+                 "extern/optima/LICENSE.md", "extern/include/eigen3/COPYING.MPL2", "extern/spdlog/LICENSE",
+                 "extern/spdlog/include/spdlog/fmt/bundled/fmt.license.rst"]
 
 requires-python = ">=3.11"
 

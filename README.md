@@ -19,8 +19,10 @@ pip install pycte
 Which installs every Python dependency (numpy, pandas, scipy, charset-normalizer, phreeqpy, phreeqcrm, h5py, mph) and
 the ORCHESTRA and xGEMS solvers, compiled into the pycte wheels (Windows x64, Linux x86_64 / aarch64, macOS Intel /
 Apple silicon; Python 3.11 to 3.14). No C++ compiler and no conda are needed. From a copy of the sources, run
-`pip install .` in the folder instead. ORCHESTRA and xGEMS are then compiled if a C++ compiler is found (C++20 for xGEMS, e.g. Visual Studio Build Tools on Windows), otherwise pycte
-installs without them.
+`pip install .` in the folder instead. ORCHESTRA and xGEMS are then compiled if a C++ compiler is found (C++20 for
+xGEMS, e.g. Visual Studio Build Tools on Windows), otherwise pycte installs without them. GEMS3K, xGEMS, Optima,
+Eigen and spdlog are git submodules in `extern/`: clone with `git clone --recurse-submodules`, or run
+`git submodule update --init` in a clone.
 
 Check the installation:
 

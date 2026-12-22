@@ -1,10 +1,16 @@
 # Builds the pycte wheels (with ORCHESTRA and xGEMS compiled, see setup.py) for Windows, Linux and macOS, Python 3.11
-# to 3.14, and the sdist. On a GitHub release, uploads them to PyPI (trusted publishing, to be set once on pypi.org:
-# project pycte > Publishing > GitHub, workflow wheels.yml, environment pypi).
+# to 3.14, and the sdist. The GEMS3K, xGEMS, Optima, Eigen and spdlog sources are checked out here (git submodules
+# in extern/), at the commits pinned in this repository. On a GitHub release, uploads them to PyPI (trusted publishing,
+# to be set once on pypi.org: project pycte > Publishing > GitHub, workflow wheels.yml, environment pypi).
 name: wheels
 
 on:
   workflow_dispatch:
+    inputs:
+      latest:
+        description: "Build with the newest GEMS3K, xGEMS and Optima (extern/update.sh), not the pinned commits"
+        type: boolean
+        default: false
   pull_request:
   release:
     types: [published]
@@ -19,6 +25,11 @@ jobs:
         os: [windows-latest, ubuntu-latest, ubuntu-24.04-arm, macos-latest]
     steps:
       - uses: actions/checkout@v7
+        with:
+          submodules: true                    # GEMS3K, xGEMS, Optima, Eigen, spdlog in extern/, at the pinned commits
+      - if: inputs.latest
+        shell: bash
+        run: extern/update.sh
       - uses: pypa/cibuildwheel@v4.3.5         # options in [tool.cibuildwheel] of pyproject.toml
       - uses: actions/upload-artifact@v7
         with:
@@ -29,6 +40,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          submodules: true                    # GEMS3K, xGEMS, Optima, Eigen, spdlog in extern/, at the pinned commits
+      - if: inputs.latest
+        shell: bash
+        run: extern/update.sh
       - run: pipx run build --sdist
       - uses: actions/upload-artifact@v7
         with:

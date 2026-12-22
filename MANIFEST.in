@@ -1,5 +1,14 @@
 graft pycte/orchestra_src
 graft pycte/gems_src
+# GEMS3K, xGEMS, Optima, Eigen and spdlog: only the parts that pycte.PyxGEMS compiles (git submodules in extern/)
+graft extern/GEMS3K/GEMS3K
+graft extern/GEMS3K/simdjson
+graft extern/xGEMS/xGEMS
+graft extern/xGEMS/python/src/xgems
+graft extern/optima/Optima
+graft extern/include/eigen3/Eigen
+graft extern/spdlog/include
+include extern/include/eigen3/COPYING.MPL2 extern/spdlog/LICENSE extern/optima/LICENSE.md
 graft pycte/phreeqc_src
 graft pycte/text_src
 global-exclude __pycache__ *.py[co]

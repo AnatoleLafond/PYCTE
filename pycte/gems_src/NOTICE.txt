@@ -1,32 +1,43 @@
 GEMS3K and xGEMS (Gibbs energy minimisation chemical solver of the GEMS team, PSI / ETH Zurich), with their pybind11
 interface (PyxGEMS), built with pycte as the extension module pycte.PyxGEMS (see setup.py at the root of pycte).
 
-- GEMS3K/, simdjson/ : GEMS3K 5.3.2, https://github.com/gemshub/GEMS3K, tag v5.3.2 (commit 7a892af), folders GEMS3K/
-  and simdjson/ (simdjson.cpp and simdjson.h). Copyright (C) the GEMS Development Team (D. Kulik, S. Dmytriieva,
-  G.D. Miron, A. Leal et al.).
+The sources are not kept in pycte. They are git submodules in extern/, each at a release tag:
+
+- extern/GEMS3K : GEMS3K 5.4.5, https://github.com/gemshub/GEMS3K, tag v5.4.5 (commit 09e8219). Folders GEMS3K/ and
+  simdjson/ are used. Copyright (C) the GEMS Development Team (D. Kulik, S. Dmytriieva, G.D. Miron, A. Leal et al.).
   GNU Lesser General Public License, version 3 or later (COPYING.LESSER, which supplements COPYING).
   simdjson/ is the simdjson single-header library bundled with GEMS3K (Apache License 2.0 or MIT, at your option;
   simdjson.h also contains code under the Boost Software License 1.0).
-- xGEMS/, python/ : xGEMS 2.3.1, https://github.com/gemshub/xGEMS, tag v2.3.1 (commit 0afdd0b), folders xGEMS/ and
-  python/src/xgems/. Copyright (C) 2018-2025 Allan Leal, Dmitrii Kulik, G.D. Miron, S. Dmytriieva.
+- extern/xGEMS : xGEMS 2.5.0, https://github.com/gemshub/xGEMS, tag v2.5.0 (commit 2d91422). It can copy an engine and
+  start an engine from a saved result. With an older xGEMS, new cells start cold. Folders xGEMS/ and
+  python/src/xgems/ are used. Copyright (C) 2018-2025 Allan Leal, Dmitrii Kulik, G.D. Miron, S. Dmytriieva.
   GNU General Public License, version 3 or later (COPYING).
-- include/eigen3/Eigen : Eigen 3.4.0, https://gitlab.com/libeigen/eigen, tag 3.4.0, folder Eigen/ (header-only).
-  Mozilla Public License 2.0 (include/eigen3/COPYING.MPL2).
-- include/spdlog : spdlog 1.16.0, https://github.com/gabime/spdlog, tag v1.16.0, folder include/spdlog/ (header-only),
-  with its bundled fmt 12.0.0. MIT License (include/spdlog/LICENSE, include/spdlog/fmt/bundled/fmt.license.rst).
+- extern/optima : Optima, https://github.com/gemshub/optima (the gemshub fork, which GEMS3K 5.4 needs), branch
+  optima_develop, commit 8f70c70 (no release tag yet). Folder Optima/ is used. Copyright (C) 2020-2024 Allan Leal.
+  The source file headers give the GNU General Public License, version 3 or later; the LICENSE.md of the repository
+  holds the GNU Lesser General Public License, version 2.1 (extern/optima/LICENSE.md).
+- extern/include/eigen3 : Eigen 3.4.0, https://gitlab.com/libeigen/eigen, tag 3.4.0 (commit 3147391). Folder Eigen/ is
+  used (header-only). The folder name eigen3 is needed: xGEMS includes <eigen3/Eigen/Core>. Mozilla Public License 2.0
+  (extern/include/eigen3/COPYING.MPL2).
+- extern/spdlog : spdlog 1.16.0, https://github.com/gabime/spdlog, tag v1.16.0 (commit 486b555). Folder include/ is
+  used (header-only), with its bundled fmt 12.0.0. MIT License (extern/spdlog/LICENSE,
+  extern/spdlog/include/spdlog/fmt/bundled/fmt.license.rst).
+
+The sources are unchanged. The sdist contains only the folders that are used.
 
 Build: without ThermoFun (NO_THERMOFUN; xGEMS and GEMS3K CMake option USE_THERMOFUN=OFF): the standard thermodynamic
 properties are interpolated in the T/P grid of the -dch.dat file, as written by GEMS-Selektor; ThermoFun and
-ChemicalFun are then not needed. Without Optima (GEMS3K CMake option USE_OPTIMA_SOLVER=OFF, the default): the
-Optima solver modes (AOP, SOP, ROP, HOP, SHP) fall back to the GEMS3K IPM solver, as in GEMS3K builds without Optima.
-Same definitions as the xGEMS CMake build: NODEARRAYLEVEL, IPMGEMPLUGIN. Eigen is used by GEMS3K (from 5.x) and xGEMS.
+ChemicalFun are then not needed. With Optima (USE_OPTIMA_SOLVER, as the GEMS3K CMake option USE_OPTIMA_SOLVER=ON):
+all solver modes are available (aia, sia, aop, sop, hop, shp). Without extern/optima, pycte.PyxGEMS is built without
+Optima: xGEMS then stops with an error for the modes aop, sop, hop and shp.
+Same definitions as the xGEMS CMake build: NODEARRAYLEVEL, IPMGEMPLUGIN. Eigen is used by GEMS3K (from 5.x), xGEMS
+and Optima.
 spdlog and fmt are used header-only: the module needs no fmt.dll / spdlog.dll.
 
-The sources are unchanged, except GEMS3K/ipm_main.cpp: the local variable `near` (3 lines, about line 1893) is renamed
-`isNear`, because <windows.h> defines `near` as an empty macro (MSVC error C2513). Not included: GEMS3K platform/
-folders, Makefiles, tools, tests, tsolmod4rkt and node-gem; xGEMS demos, tests, docs, packaging and the PyxGEMS.pyi
-stub; Eigen unsupported/ modules, docs and tests; spdlog sources for the compiled mode.
-
-To rebuild pycte.PyxGEMS with another version: replace these files by the same folders of the new version (check that
-xGEMS asks for this GEMS3K version, and the `near` rename above) and reinstall pycte from its sources
-(pip install --no-binary pycte pycte, with a C++20 compiler).
+To get the sources after a clone: git submodule update --init (or clone with --recurse-submodules).
+To use other versions: run extern/update.sh. Without arguments, it moves GEMS3K and xGEMS to their newest release
+tags and Optima to the newest commit of optima_develop. With arguments, it moves only the named submodules, for example
+extern/update.sh GEMS3K=v5.4.1 eigen=3.4.0. The versions are stored in the commit of extern/, not in a file. The
+script stages the change; build, test, update this file, then commit. Check that the new xGEMS asks for this GEMS3K
+version, and that the Optima commit is the one GEMS3K is tested with (OPTIMA_REF in .github/workflows/ci-build.yml of
+GEMS3K). A manual run of the wheels workflow with the option "latest" builds with the newest versions, without a commit.
