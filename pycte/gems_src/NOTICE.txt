@@ -3,17 +3,17 @@ interface (PyxGEMS), built with pycte as the extension module pycte.PyxGEMS (see
 
 The sources are not kept in pycte. They are git submodules in extern/, each at a release tag:
 
-- extern/GEMS3K : GEMS3K 5.4.1, https://github.com/gemshub/GEMS3K, tag v5.4.1 (commit 38e8953). Folders GEMS3K/ and
+- extern/GEMS3K : GEMS3K 5.4.5, https://github.com/gemshub/GEMS3K, tag v5.4.5 (commit 09e8219). Folders GEMS3K/ and
   simdjson/ are used. Copyright (C) the GEMS Development Team (D. Kulik, S. Dmytriieva, G.D. Miron, A. Leal et al.).
   GNU Lesser General Public License, version 3 or later (COPYING.LESSER, which supplements COPYING).
   simdjson/ is the simdjson single-header library bundled with GEMS3K (Apache License 2.0 or MIT, at your option;
   simdjson.h also contains code under the Boost Software License 1.0).
-- extern/xGEMS : xGEMS 2.4.0 with startFromDbrJsonString, https://github.com/gemshub/xGEMS, branch warm-start-from-dbr
-  (commit 5d69f6a, on top of tag v2.4.0). With an xGEMS without this method, new cells start cold. Folders xGEMS/ and
+- extern/xGEMS : xGEMS 2.5.0, https://github.com/gemshub/xGEMS, tag v2.5.0 (commit 2d91422). It can copy an engine and
+  start an engine from a saved result. With an older xGEMS, new cells start cold. Folders xGEMS/ and
   python/src/xgems/ are used. Copyright (C) 2018-2025 Allan Leal, Dmitrii Kulik, G.D. Miron, S. Dmytriieva.
   GNU General Public License, version 3 or later (COPYING).
 - extern/optima : Optima, https://github.com/gemshub/optima (the gemshub fork, which GEMS3K 5.4 needs), branch
-  optima_develop, commit 088bdaf (no release tag yet). Folder Optima/ is used. Copyright (C) 2020-2024 Allan Leal.
+  optima_develop, commit 8f70c70 (no release tag yet). Folder Optima/ is used. Copyright (C) 2020-2024 Allan Leal.
   The source file headers give the GNU General Public License, version 3 or later; the LICENSE.md of the repository
   holds the GNU Lesser General Public License, version 2.1 (extern/optima/LICENSE.md).
 - extern/include/eigen3 : Eigen 3.4.0, https://gitlab.com/libeigen/eigen, tag 3.4.0 (commit 3147391). Folder Eigen/ is
